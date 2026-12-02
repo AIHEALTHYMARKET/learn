@@ -20,6 +20,13 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == "approved";
     }
     function approved() { return isAdmin() || isApprovedMember(); }
+    // ───────── 公共會議室：鎖定判斷 ─────────
+    function meetLocked() {
+      return exists(/databases/$(database)/documents/meetRooms/main)
+        && get(/databases/$(database)/documents/meetRooms/main).data.get('locked', false) == true;
+    }
+    function meetMember(u) { return exists(/databases/$(database)/documents/meetRooms/main/peers/$(u)); }
+
 
     // 本人是否已被核准進入這個分類（categoryAccess/{分類ID}_{uid}.status == "approved"）
     function hasCategoryAccess(categoryId) {
@@ -39,6 +46,39 @@ service cloud.firestore {
           || isAdmin()
           || hasCategoryAccess(categoryId)
         );
+    }
+
+    // ───────── 遊戲：獎銜與存檔檢查 ─────────
+    // 管理員替某位學員設定的獎銜（沒有紀錄 = 0）
+    // 【新】獎銜共 16 級（0＝新夥伴 … 15＝執行鑽石EDC），一個獎銜對應一級房子
+    function rankOf(uid) {
+      return exists(/databases/$(database)/documents/memberRanks/$(uid))
+        ? get(/databases/$(database)/documents/memberRanks/$(uid)).data.get('rank', 0)
+        : 0;
+    }
+
+    // 學員自己寫入遊戲存檔時：欄位限定、coin 不可為負、已領的晉升獎勵不能超過管理員設定的獎銜
+    // quest：每日任務進度（map）；fq：跟進網站任務進度（map），例如 { d:"2026-12-01", done:{ over:true, fu:true, opp:true } }
+    function validGameState(uid) {
+      return request.resource.data.keys().hasOnly(["coins", "totalEarned", "streak", "lastLogin", "rankClaimed", "owned", "equipped", "lessonAwarded", "noteAwarded", "day", "updatedAt", "water", "waterAt", "garden", "deco", "decoUsed", "quest", "fq"])
+        && request.resource.data.coins is number
+        && request.resource.data.coins >= 0
+        && request.resource.data.get('rankClaimed', 0) <= rankOf(uid)
+        // 花園：水桶最多 50 滴、花圃資料必須是 map
+        && request.resource.data.get('water', 0) is number
+        && request.resource.data.get('water', 0) >= 0
+        && request.resource.data.get('water', 0) <= 50
+        && request.resource.data.get('waterAt', 0) is number
+        && request.resource.data.get('garden', {}) is map
+        // 房子外觀裝潢：等級 0～6、已用過的廣告檔案紀錄必須是 map
+        && request.resource.data.get('deco', 0) is int
+        && request.resource.data.get('deco', 0) >= 0
+        && request.resource.data.get('deco', 0) <= 6
+        && request.resource.data.get('decoUsed', {}) is map
+        // 每日進度、每日任務紀錄、跟進任務紀錄必須是 map
+        && request.resource.data.get('day', {}) is map
+        && request.resource.data.get('quest', {}) is map
+        && request.resource.data.get('fq', {}) is map;
     }
 
     // ───────── 會員資料 ─────────
@@ -74,6 +114,7 @@ service cloud.firestore {
       }
 
       // 個人筆記：只有本人能讀寫；內容必須是文字且不超過 20000 字元
+      // （每日任務要求「超過 50 字」由前端判斷；規則端只負責型別與上限）
       match /notes/{noteId} {
         allow read, delete: if signedIn() && request.auth.uid == uid;
         allow create, update: if signedIn() && request.auth.uid == uid
@@ -81,9 +122,18 @@ service cloud.firestore {
           && request.resource.data.content is string
           && request.resource.data.content.size() <= 20000;
       }
+
+      // 辦公室遊戲存檔（文件固定為 state）：本人可讀寫（有檢查）；管理員可讀寫（退回兌換時退還 coin）
+      match /game/{gameDocId} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow create, update: if isAdmin()
+          || (signedIn() && request.auth.uid == uid && gameDocId == "state" && validGameState(uid));
+        allow delete: if isAdmin();
+      }
     }
 
     // ───────── 分類 ─────────
+    // 管理員可寫入任何欄位（包含 spot 場景位置、decoAds 裝潢廣告分類）
     match /categories/{categoryId} {
       // 登入者可看到分類名稱與簡介；真正的課程內容由 lessons 規則把關
       allow read: if signedIn();
@@ -127,6 +177,150 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // ───────── 學員獎銜（管理員手動設定，決定場景與可購買／兌換的項目） ─────────
+    // 【新】獎銜共 16 級：0 新夥伴、1 3%、2 6%、3 9%、4 12%、5 15%銅章、6 18%、7 銀章、8 金章、
+    //       9 白金、10 創辦人白金、11 藍寶石、12 翡翠、13 鑽石、14 創辦人鑽石、15 執行鑽石EDC
+    match /memberRanks/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["rank", "email", "name", "updatedAt"])
+        && request.resource.data.rank is int
+        && request.resource.data.rank >= 0
+        && request.resource.data.rank <= 15;
+      allow delete: if isAdmin();
+    }
+
+    // ───────── 遊戲獎勵清單 ─────────
+    match /gameRewards/{rewardId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ───────── 獎勵兌換申請 ─────────
+    match /rewardRequests/{requestId} {
+      // 本人只能（用 uid 條件）查自己的；管理員可讀全部
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+
+      // 兌換即扣 coin、自動發放：
+      //  - 獎勵必須存在、上架中，coin 數必須與獎勵定價一致，且學員獎銜已達標
+      //  - 必須和「扣 coin」寫在同一個批次：批次完成後的 coin = 批次前的 coin − 定價
+      //    （getAfter 會看到同一批次寫入後的結果；沒有同步扣款的兌換會被拒絕）
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(["uid", "email", "name", "rewardId", "title", "cost", "status", "requestedAt"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == "fulfilled"
+        && request.resource.data.cost is int
+        && request.resource.data.cost >= 0
+        && exists(/databases/$(database)/documents/gameRewards/$(request.resource.data.rewardId))
+        && get(/databases/$(database)/documents/gameRewards/$(request.resource.data.rewardId)).data.get('active', true) != false
+        && get(/databases/$(database)/documents/gameRewards/$(request.resource.data.rewardId)).data.cost == request.resource.data.cost
+        && get(/databases/$(database)/documents/gameRewards/$(request.resource.data.rewardId)).data.get('rankRequired', 0) <= rankOf(request.auth.uid)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/game/state)
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/game/state).data.coins
+           == get(/databases/$(database)/documents/users/$(request.auth.uid)/game/state).data.coins - request.resource.data.cost;
+
+      // 退回（管理員取消兌換並退 coin）、刪除都只有管理員能做
+      allow update, delete: if isAdmin();
+    }
+
+    // ───────── 每日任務設定（社區任務官 NPC 的任務內容，由管理員在後台設定） ─────────
+    // 文件固定為 dailyQuests/config：
+    //   tasks  : 任務候選清單（list，每筆 { lessonId, title, categoryId, cat }，最多 60 筆）
+    //   pick   : 每天抽幾個學習單元（1～5）；已 100% 完成的單元由前端排除，不會重複派給學員
+    //   goal   : 每日賺 coin 目標（0～100000，0＝不顯示目標）
+    //   active : 是否啟用（false＝今天沒有學習任務）
+    // 學員只讀；只有管理員能寫。
+    match /dailyQuests/{questId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && questId == "config"
+        && request.resource.data.keys().hasOnly(["tasks", "pick", "goal", "active", "updatedAt"])
+        && request.resource.data.tasks is list
+        && request.resource.data.tasks.size() <= 60
+        && request.resource.data.pick is int
+        && request.resource.data.pick >= 1
+        && request.resource.data.pick <= 5
+        && request.resource.data.goal is int
+        && request.resource.data.goal >= 0
+        && request.resource.data.goal <= 100000
+        && request.resource.data.get('active', true) is bool;
+      allow delete: if isAdmin();
+    }
+
+    // ───────── 皇家電影院場次（管理員在後台貼影片連結＋設定開播時間） ─────────
+    // 每一場一份文件（ID 由系統產生）：
+    //   title : 片名（最多 60 字）
+    //   src   : 影片來源，"yt:影片ID"（YouTube）或 https 開頭的 mp4／webm 直連網址（最多 500 字）
+    //   start : 開始播放時間（毫秒時間戳）
+    //   dur   : 片長（分鐘，0＝不指定，由播放器自行判斷結束）
+    // 所有登入者可讀（電影院要顯示場次與自動播放）；只有管理員能新增／修改／刪除。
+    match /cinemaShows/{showId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["title", "src", "start", "dur", "createdAt"])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 60
+        && request.resource.data.src is string
+        && request.resource.data.src.size() >= 4
+        && request.resource.data.src.size() <= 500
+        && request.resource.data.start is number
+        && request.resource.data.start > 0
+        && request.resource.data.get('dur', 0) is number
+        && request.resource.data.get('dur', 0) >= 0
+        && request.resource.data.get('dur', 0) <= 1000;
+      allow delete: if isAdmin();
+    }
+
+    // ───────── 場館音樂（管理員在後台替每個場館貼音樂連結，自動循環播放） ─────────
+    // 每一首一份文件（ID 由系統產生）：
+    //   zone  : 場館，town（住宅區全區預設）／plaza／lake／court／fruity／cinema
+    //   title : 曲名（最多 60 字）
+    //   src   : "yt:影片ID"（YouTube）或 https 開頭的 mp3／m4a／ogg／wav 直連網址（最多 500 字）
+    //   t     : 加入時間（毫秒時間戳，決定播放順序）
+    // 所有登入者可讀；只有管理員能新增／修改／刪除。
+    match /townMusic/{trackId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["zone", "title", "src", "t"])
+        && request.resource.data.zone in ["town", "plaza", "lake", "court", "fruity", "cinema"]
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 60
+        && request.resource.data.src is string
+        && request.resource.data.src.size() >= 4
+        && request.resource.data.src.size() <= 500
+        && request.resource.data.t is number;
+      allow delete: if isAdmin();
+    }
+
+    // ───────── 住宅區聊天室（訊息只在遊戲畫面內顯示，離開就刪除自己的訊息） ─────────
+    match /townChat/{msgId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(["uid","name","text","t"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 100
+        && request.resource.data.t is number;
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // ───────── 跟進網站學員名單（管理員手動輸入 Email；文件 ID＝小寫 Email） ─────────
+    // 只有名單內的學員才看得到遊戲裡的跟進任務。學員只能讀「自己 Email」那一份，看不到別人的；
+    // 只有管理員能新增／修改／刪除，也能列出整份名單。
+    match /followMembers/{emailId} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.token.email != null && emailId == request.auth.token.email.lower());
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["email", "addedAt"])
+        && request.resource.data.email is string
+        && request.resource.data.addedAt is number;
+      allow delete: if isAdmin();
+    }
+
     // ───────── 網站設定（品牌 Logo） ─────────
     // Logo 要顯示在登入頁，所以未登入也要能讀；只有管理員能寫，且只能是兩張不太大的圖片字串。
     match /settings/{settingId} {
@@ -138,6 +332,130 @@ service cloud.firestore {
         && request.resource.data.icon is string && request.resource.data.icon.size() < 700000;
       allow delete: if isAdmin();
     }
+
+    // ───────── 住宅區：住戶與在線位置 ─────────
+    // 【新】房子等級（tier）＝獎銜（一個獎銜一級房子），0～15，且不能超過管理員設定的獎銜
+    match /presence/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(["name","tier","deco","cars","cs","look","x","y","tx","ty","yaw","mode","seat","t","joined"])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.tier is int && request.resource.data.tier >= 0
+        && request.resource.data.tier <= rankOf(uid)
+        && request.resource.data.tier <= 15
+        && request.resource.data.deco is int && request.resource.data.deco >= 0 && request.resource.data.deco <= 6
+        && request.resource.data.cars is list && request.resource.data.cars.size() <= 2
+        && request.resource.data.cs is map
+        && request.resource.data.look is map
+        && request.resource.data.x is number && request.resource.data.y is number
+        && request.resource.data.tx is number && request.resource.data.ty is number
+        && request.resource.data.yaw is number && request.resource.data.seat is int
+        && request.resource.data.mode is string && request.resource.data.t is number
+        && request.resource.data.joined is number;
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // ───────── 匹克球場對戰（單一文件 matches/court1） ─────────
+    function validMatch() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(["mid","p1","n1","p2","n2","s1","s2","sv","step","ph","ht","dur","q","rl","w","ab","to","t"])
+        && d.mid is string && d.p1 is string && d.p2 is string
+        && d.n1 is string && d.n1.size() <= 40 && d.n2 is string && d.n2.size() <= 40
+        && d.s1 is number && d.s2 is number && d.s1 >= 0 && d.s2 >= 0 && d.s1 <= 20 && d.s2 <= 20
+        && d.ph in ["wait","serve","fly","end"]
+        && d.step is number && d.t is number;
+    }
+    match /matches/{matchId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && matchId == "court1" && validMatch()
+        && request.resource.data.p1 == request.auth.uid && request.resource.data.ph == "wait";
+      allow update: if signedIn() && matchId == "court1" && validMatch() && (
+        ((resource.data.p1 == request.auth.uid || resource.data.p2 == request.auth.uid)
+          && request.resource.data.p1 == resource.data.p1 && request.resource.data.p2 == resource.data.p2)
+        || (resource.data.ph == "wait" && resource.data.p2 == "" && request.resource.data.p2 == request.auth.uid
+          && request.resource.data.p1 == resource.data.p1)
+        || (request.resource.data.p1 == request.auth.uid && request.resource.data.ph == "wait"
+          && (resource.data.ph == "end" || request.resource.data.t - resource.data.t > 30000))
+      );
+      allow delete: if signedIn() && (resource.data.p1 == request.auth.uid
+        || resource.data.p2 == request.auth.uid || isAdmin());
+    }
+
+    // ───────── 投籃機 PK（單一文件 hoopPk/m1） ─────────
+    // ph：wait 等對手／play 比賽中／end 結束；s1、s2 各自總分；f1、f2：1＝打完、2＝中途離開（認輸）
+    function validHoop() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(["p1","n1","p2","n2","ph","start","s1","s2","f1","f2","t"])
+        && d.p1 is string && d.p2 is string
+        && d.n1 is string && d.n1.size() <= 40 && d.n2 is string && d.n2.size() <= 40
+        && d.ph in ["wait","play","end"]
+        && d.start is number && d.t is number
+        && d.s1 is number && d.s2 is number && d.s1 >= 0 && d.s2 >= 0 && d.s1 <= 1000 && d.s2 <= 1000
+        && d.f1 is number && d.f2 is number;
+    }
+    match /hoopPk/{pkId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && pkId == "m1" && validHoop()
+        && request.resource.data.p1 == request.auth.uid && request.resource.data.ph == "wait";
+      allow update: if signedIn() && pkId == "m1" && validHoop() && (
+        // 參賽者更新分數／狀態（雙方名單不能改）
+        ((resource.data.p1 == request.auth.uid || resource.data.p2 == request.auth.uid)
+          && request.resource.data.p1 == resource.data.p1 && request.resource.data.p2 == resource.data.p2)
+        // 第二位學員加入等待中的挑戰
+        || (resource.data.ph == "wait" && resource.data.p2 == "" && request.resource.data.p2 == request.auth.uid
+          && request.resource.data.p1 == resource.data.p1)
+        // 接手過期的舊挑戰
+        || (request.resource.data.p1 == request.auth.uid && request.resource.data.ph == "wait"
+          && request.resource.data.t - resource.data.t > 20000)
+      );
+      allow delete: if signedIn() && (resource.data.p1 == request.auth.uid
+        || resource.data.p2 == request.auth.uid || isAdmin()
+        || request.time.toMillis() - resource.data.t > 150000);
+    }
+
+       // ───────── 公共會議室（視訊＋聊天＋管理員鎖定） ─────────
+    match /meetRooms/{roomId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() && roomId == "main"
+        && request.resource.data.keys().hasOnly(["locked","by","t"])
+        && request.resource.data.locked is bool;
+      allow delete: if isAdmin();
+    }
+    match /meetRooms/{roomId}/peers/{peerId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && roomId == "main" && request.auth.uid == peerId
+        && request.resource.data.keys().hasOnly(["name","t","cam","mic","sc","sess"])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.t is number
+        && request.resource.data.cam is bool && request.resource.data.mic is bool && request.resource.data.sc is bool
+        && request.resource.data.sess is string && request.resource.data.sess.size() <= 40;
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == peerId);
+    }
+    match /meetRooms/{roomId}/signals/{sigId} {
+      allow read: if signedIn() && resource.data.to == request.auth.uid;
+      allow create: if signedIn() && roomId == "main" && meetMember(request.auth.uid)
+        && request.resource.data.keys().hasOnly(["from","to","ch","kind","data","sess","t"])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && request.resource.data.ch in ["cam","scr"]
+        && request.resource.data.kind in ["offer","answer"]
+        && request.resource.data.data is string && request.resource.data.data.size() < 60000
+        && request.resource.data.sess is string && request.resource.data.t is number;
+      allow delete: if isAdmin() || (signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid));
+    }
+    match /meetRooms/{roomId}/chat/{msgId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && roomId == "main"
+        && (isAdmin() || !meetLocked() || meetMember(request.auth.uid))
+        && request.resource.data.keys().hasOnly(["uid","name","text","t"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 300
+        && request.resource.data.t is number;
+      allow delete: if isAdmin();
+    }
+
+
 
     // ───────── 公告 ─────────
     match /announcements/{announcementId} {

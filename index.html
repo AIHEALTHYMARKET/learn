@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet">
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="game.css">
 </head>
 <body>
   <noscript><p style="padding:24px;font-family:sans-serif">此網站需要啟用 JavaScript 才能使用。</p></noscript>
@@ -36,6 +37,7 @@
       <button class="nav-item" data-view="mp3"><span>♫</span><i class="lf">MP3 聆聽學習</i><i class="ls">MP3</i></button>
       <button class="nav-item" data-view="nutrition"><span>✧</span><i class="lf">營養課程</i><i class="ls">營養</i></button>
       <button class="nav-item" data-view="reading"><span>◫</span><i class="lf">閱讀</i><i class="ls">閱讀</i></button>
+      <button class="nav-item" data-view="game"><span>♛</span><i class="lf">辦公室遊戲</i><i class="ls">遊戲</i></button>
       <div class="side-label">個人</div>
       <button class="nav-item" data-view="notes"><span>▤</span><i class="lf">我的筆記</i><i class="ls">筆記</i></button>
       <div id="adminNavWrap" class="hidden"><div class="side-label">管理</div><button class="nav-item" data-view="admin"><span>⚙</span><i class="lf">管理員後台</i><i class="ls">後台</i></button></div>
@@ -53,6 +55,13 @@
           <article class="stat-card"><div class="stat-top"><span>進行中</span><span class="stat-icon">◷</span></div><div class="stat-number" id="inProgressCount">0</div><small>尚待完成的學習內容</small></article>
           <article class="stat-card"><div class="stat-top"><span>我的筆記</span><span class="stat-icon">▤</span></div><div class="stat-number" id="notesCount">0</div><small>已保存的學習重點</small></article>
         </div>
+        <!-- 今日任務：資料由 game.js 的 daily() 提供；沒有資料時整張卡片會隱藏 -->
+        <section id="dailyCard" class="panel hidden" style="margin-bottom:17px">
+          <div class="panel-heading"><div><p class="eyebrow">DAILY QUEST</p><h3>📋 今日任務</h3></div><span class="new-badge" id="dailyBadge">0/0 完成</span></div>
+          <div id="dailyList" class="lesson-list"></div>
+          <p id="dailyFoot" class="form-hint" style="margin:12px 0 0;font-size:12px"></p>
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-small" id="dailyGoNpc">📋 找任務官小喵</button></div>
+        </section>
         <div class="home-columns">
           <section class="panel"><div class="panel-heading"><div><p class="eyebrow">CONTINUE LEARNING</p><h3>繼續上次的學習</h3></div><button class="text-btn" data-goto="mp3">查看全部 →</button></div><div id="continueList" class="lesson-list empty-state">目前還沒有學習紀錄。</div></section>
           <section class="panel"><div class="panel-heading"><div><p class="eyebrow">WHAT'S NEW</p><h3>最新課程提醒</h3></div><span class="new-badge">NEW</span></div><div id="newList" class="new-list empty-state">目前沒有新課程。</div></section>
@@ -63,13 +72,24 @@
       <section id="view-mp3" class="view hidden"><div class="section-intro"><p class="eyebrow">AUDIO LIBRARY</p><h1>MP3 聆聽學習</h1><p class="muted">依照主題分類，隨時聆聽、記錄並延續你的學習進度。</p></div><div id="mp3Categories" class="category-grid"></div><div id="mp3Lessons" class="hidden"></div></section>
       <section id="view-nutrition" class="view hidden"><div class="section-intro"><p class="eyebrow">NUTRITION ACADEMY</p><h1>營養課程</h1><p class="muted">系統化建立營養知識，讓每一次分享都有根據。</p></div><div id="nutritionCategories" class="category-grid"></div><div id="nutritionLessons" class="hidden"></div></section>
       <section id="view-reading" class="view hidden"><div class="section-intro"><p class="eyebrow">READING ROOM</p><h1>閱讀</h1><p class="muted">在網站內直接閱讀電子書。</p></div><div id="bookGrid" class="book-grid"></div></section>
+
+      <section id="view-game" class="view hidden">
+        <div class="section-intro"><p class="eyebrow">MY OFFICE</p><h1>我的家園</h1><p class="muted">完成學習賺 coin，打造專屬角色；到花園種花種樹、到會議室開會；突破獎銜，房子就會升級。每天到住宅區找任務官小喵領取「學習任務」和「賺 coin 擴建家園」的任務，完成學習任務還能解鎖遊戲無限玩。所有操作都在下方遊戲畫面內進行。</p></div>
+        <div class="game-wrap">
+          <div class="game-stage"></div>
+        </div>
+      </section>
+
       <section id="view-notes" class="view hidden"><div class="section-intro"><p class="eyebrow">MY KNOWLEDGE</p><h1>我的筆記</h1><p class="muted">集中回顧每一段學習留下的重點。</p></div><div id="allNotes" class="notes-grid"></div></section>
-      <section id="view-admin" class="view hidden"><div class="section-intro"><p class="eyebrow">CONTROL CENTER</p><h1>管理員後台</h1><p class="muted">管理分類、課程內容與排序、審核會員與發布公告。</p></div>
-        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button></div>
+      <section id="view-admin" class="view hidden"><div class="section-intro"><p class="eyebrow">CONTROL CENTER</p><h1>管理員後台</h1><p class="muted">管理分類、課程內容與排序、審核會員、發布公告、設定每日學習任務與管理遊戲獎勵。</p></div>
+        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button></div>
         <div id="admin-content" class="admin-pane">
           <div class="admin-columns"><div class="panel"><h3>新增分類</h3><form id="categoryForm" class="form-stack"><label>所屬專區<select id="categoryType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>分類名稱<input id="categoryName" required placeholder="例如：新人必修"></label><label>簡介<input id="categoryDesc" placeholder="簡短描述"></label><label class="check-row"><input id="categoryApproval" type="checkbox"> 此分類需要管理員審核</label><button class="btn btn-primary">新增分類</button></form></div>
-          <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Drive 連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請先將 MP3 設定為「知道連結的任何人可檢視」，再貼上檔案 ID。</p><button class="btn btn-primary">新增學習內容</button></form></div></div>
-          <div class="panel"><div class="panel-heading"><h3>現有課程內容</h3><button id="reloadAdminContent" class="text-btn">重新整理</button></div><div id="adminContentList"></div></div>
+          <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Drive 連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請先將 MP3 設定為「知道連結的任何人可檢視」，再貼上檔案 ID。</p><label class="check-row"><input id="lessonDaily" type="checkbox"> 📋 設為每日任務單元（任務官會指派給學員）</label><button class="btn btn-primary">新增學習內容</button></form></div></div>
+          <div class="panel"><div class="panel-heading"><h3>現有課程內容</h3><button id="reloadAdminContent" class="text-btn">重新整理</button></div>
+            <p class="form-hint" style="margin:-6px 0 4px">📋 <b>每日任務設定：</b>按單元右邊的「設為每日任務」，任務官小喵每天就會從這些單元中，挑出學員<b>尚未 100% 完成</b>的單元當作學習任務。學員要完整學完該單元，並在筆記寫下<b>超過 50 字</b>（不含空白），任務才算完成；全部完成後，當天所有遊戲不限次數。</p>
+            <p class="form-hint" id="dailyAdminCount" style="margin:0 0 8px;color:#b18b4b"></p>
+            <div id="adminContentList"></div></div>
         </div>
         <div id="admin-members" class="admin-pane hidden">
           <div class="panel"><div class="panel-heading"><h3>分類進入申請</h3><span class="new-badge" id="accessPendingCount">0 待處理</span></div><div id="accessPending"></div></div>
@@ -79,6 +99,8 @@
         </div>
         <div id="admin-books" class="admin-pane hidden"><div class="admin-columns"><div class="panel"><h3>新增書本</h3><form id="bookForm" class="form-stack"><label>書名<input id="bookTitle" required placeholder="輸入書名"></label><label>簡介<input id="bookDesc" placeholder="選填"></label><label>FlipHTML5 連結（也可貼嵌入碼）<input id="bookLink" required placeholder="https://online.fliphtml5.com/xxxx/yyyy/"></label><label>封面縮圖（選擇圖片，會自動縮小）<input id="bookCoverFile" type="file" accept="image/*"></label><label>或貼封面圖片網址（https，選填）<input id="bookCoverUrl" placeholder="https://..."></label><img id="bookCoverPreview" class="cover-preview hidden" alt="封面預覽"><label class="check-row"><input id="bookApproval" type="checkbox"> 此書需要管理員核准的會員才能閱讀</label><button class="btn btn-primary">新增書本</button></form></div><div class="panel"><div class="panel-heading"><h3>現有書本</h3></div><div id="adminBookList"></div></div></div></div>
         <div id="admin-announcements" class="admin-pane hidden"><div class="panel"><h3>發布首頁公告</h3><form id="announcementForm" class="form-stack"><label>公告標題<input id="announcementTitle" required></label><label>公告內容<textarea id="announcementBody" rows="3" required></textarea></label><button class="btn btn-primary">發布公告</button></form><div id="announcementAdminList"></div></div></div>
+
+        <div id="admin-game" class="admin-pane hidden"><div id="gameAdminBody"><div class="empty-state">載入中…</div></div></div>
 
         <div id="admin-branding" class="admin-pane hidden"><div class="admin-columns">
           <div class="panel"><h3>網站 Logo</h3>

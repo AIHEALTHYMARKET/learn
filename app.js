@@ -3,12 +3,16 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, getDocs, query, where, orderBy, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { esc, secs, fmtTime, parseYoutube, parseMp3Source, audioSrc, driveIdOf, driveSources, parseFlip, safeCover } from "./helpers.js";
+import * as game from "./game.js";
 
 /* ───────────── 設定 ───────────── */
 // 管理員 Gmail。必須與 firestore.rules 裡的 isAdmin() Email 完全相同。
 const ADMIN_EMAIL = "diabolo.weien@gmail.com";
 // 播放時最少每隔幾毫秒才寫入一次進度（避免超出 Firebase Spark 免費寫入額度）。
 const SAVE_EVERY_MS = 20000;
+// 每日任務：筆記必須「超過」這個字數（不含空白）才算任務完成
+const NOTE_MIN = 50;
+const noteLen = s => Array.from(String(s ?? "").replace(/\s/g, "")).length;
 
 const $ = id => document.getElementById(id);
 const configMissing = !firebaseConfig || Object.values(firebaseConfig).some(v => !v || /YOUR_/.test(String(v)));
@@ -43,6 +47,8 @@ const run = async (fn, okMsg) => {
   try { await fn(); if (okMsg) toast(okMsg); return true; }
   catch (e) { console.error(e); toast("操作失敗：" + (e.code === "permission-denied" ? "沒有權限（請確認 Firestore Rules 已發布、且用管理員帳號登入）" : (e.message || e.code))); return false; }
 };
+// 提供給 game.js：資料來源（每次呼叫都取最新）、直接開啟某個學習單元、筆記字數規則
+game.init({ db, toast, esc, run, NOTE_MIN, noteLen, goLesson, data: () => ({ lessons, progressMap, notes, categories }) });
 
 /* ───────────── 登入 ───────────── */
 const ua = navigator.userAgent || "";
@@ -75,7 +81,7 @@ $("loginBtn").addEventListener("click", async () => {
     $("loginError").textContent = authErrorText(e);
   }
 });
-const doLogout = () => signOut(auth);
+const doLogout = async () => { await game.flush().catch(() => {}); signOut(auth); };
 $("logoutBtn").addEventListener("click", doLogout);
 $("logoutTop").addEventListener("click", doLogout);
 if (auth) getRedirectResult(auth).catch(e => { $("loginError").textContent = authErrorText(e); });
@@ -120,6 +126,8 @@ async function loadAll() {
   progressMap = {}; pr.forEach(d => progressMap[d.id] = d.data());
   notes = n.docs.map(d => ({ id: d.id, ...d.data() }));
   announcements = a.docs.map(d => ({ id: d.id, ...d.data() }));
+  // 遊戲資料：失敗（例如 Rules 尚未更新）不影響其他功能
+  await game.load(currentUser, isAdmin).catch(e => console.warn("遊戲載入失敗", e.code || e.message));
 }
 
 function renderShell(reset) {
@@ -138,7 +146,7 @@ function renderShell(reset) {
 // 讀取資料並重畫目前畫面（管理員新增／刪除後不會被踢回首頁）
 async function reload(reset = false) { await loadAll(); renderShell(reset); }
 
-const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "營養課程", reading: "閱讀", notes: "我的筆記", admin: "管理員後台" };
+const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "營養課程", reading: "閱讀", game: "辦公室遊戲", notes: "我的筆記", admin: "管理員後台" };
 function setView(name, keep = false) {
   if (name === "admin" && !isAdmin) name = "home";
   currentView = name;
@@ -152,6 +160,7 @@ function setView(name, keep = false) {
     if (stillOpen) openCategory(currentCategory.id); else renderCategories(name);
   }
   else if (name === "reading") renderBooks();
+  else if (name === "game") game.render();
   else if (name === "notes") renderNotes();
   else if (name === "admin") loadAdmin();
   if (!keep) window.scrollTo({ top: 0 });
@@ -160,6 +169,8 @@ function setView(name, keep = false) {
 $("refreshBtn").addEventListener("click", async () => { try { await reload(false); toast("資料已更新"); } catch (e) { console.error(e); toast("更新失敗：" + (e.code || e.message)); } });
 document.querySelectorAll(".nav-item").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
 document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => setView(b.dataset.goto)));
+// 首頁「今日任務」卡：找任務官小喵（切到遊戲，走到住宅區的任務官旁邊）
+$("dailyGoNpc")?.addEventListener("click", () => { setView("game"); if (typeof game.goPlace === "function") game.goPlace("npc"); });
 
 function loadErrorText(e) {
   if (e?.code === "permission-denied") return "已登入，但沒有權限讀取資料：通常是 Firestore Rules 尚未發布，或規則內的管理員 Email 與你登入的帳號不同。";
@@ -167,6 +178,7 @@ function loadErrorText(e) {
   return "已登入，但讀取資料失敗：" + (e?.code || e?.message || "未知錯誤");
 }
 function resetState() {
+  game.reset();
   closeModal(true); closeReader();
   currentUser = null; isAdmin = false; profile = null; categories = []; lessons = []; progressMap = {}; notes = []; announcements = []; books = []; accessMap = {}; currentCategory = null; currentView = "home";
   $("appShell").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
@@ -191,6 +203,28 @@ function lessonStats() {
   const percent = total ? Math.round(vals.reduce((s, v) => s + (v.completed ? 100 : (v.percent || 0)), 0) / total) : 0;
   return { total, completed, started, percent };
 }
+// 直接開啟某個學習單元（給首頁任務卡、任務官 NPC 使用）：切到該專區 → 開分類 → 開單元
+function goLesson(id) {
+  const l = lessons.find(x => x.id === id), c = l && categories.find(x => x.id === l.categoryId);
+  if (!l || !c) { toast("找不到這個學習單元"); return false; }
+  setView(c.type);
+  if (!categoryAllowed(c)) { openCategory(c.id); return false; }   // 需審核的分類：走申請流程
+  openCategory(c.id); openLesson(id); return true;
+}
+// 首頁「今日任務」卡：資料由 game.daily() 提供（沒有就隱藏）
+function renderDaily() {
+  const card = $("dailyCard"); if (!card) return;
+  let d = null; try { d = typeof game.daily === "function" ? game.daily() : null; } catch (_) { d = null; }
+  if (!d) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+  const tasks = d.tasks || [], done = tasks.filter(t => t.done).length;
+  $("dailyBadge").textContent = tasks.length ? `${done}/${tasks.length} 完成` : "今日無學習任務";
+  const none = d.reason === "none" ? "管理員還沒有設定今天的學習任務。" : d.reason === "off" ? "尚未取得任務分類的進入權限。" : "指定的學習單元你都完成了，今天沒有新任務 🎉";
+  $("dailyList").innerHTML = tasks.length ? tasks.map(t => `<div class="lesson-row"><div class="lesson-thumb">${t.done ? "✓" : "📋"}</div><div class="lesson-row-main"><b>${esc(t.title)}</b><small>${esc(t.cat)}${t.done ? " · 已完成" : ` · 學完並寫超過 ${NOTE_MIN} 字筆記`}</small></div>${t.done ? "" : `<button class="mini-btn" data-dtask="${esc(t.id)}">前往</button>`}</div>`).join("") : `<div class='empty-state'>${none}</div>`;
+  $("dailyList").querySelectorAll("[data-dtask]").forEach(b => b.onclick = () => goLesson(b.dataset.dtask));
+  const coin = d.goal > 0 ? `🏡 賺 coin 擴建家園：今天已賺 ${d.earned} / ${d.goal} coin${d.earned >= d.goal ? " ✅" : ""}` : "";
+  $("dailyFoot").textContent = [coin, d.allDone ? "🎮 學習任務全部完成：今天所有遊戲無限玩！" : ""].filter(Boolean).join("　");
+}
 function renderHome() {
   const s = lessonStats();
   $("overallPercent").textContent = s.percent + "%"; $("overallBar").style.width = s.percent + "%";
@@ -205,6 +239,7 @@ function renderHome() {
   $("homeCategories").innerHTML = ["mp3", "nutrition"].map(type => categoryCardHtml(categories.filter(c => c.type === type), true)).join("") || "<div class='empty-state'>目前沒有可瀏覽的分類。</div>";
   bindCategoryCards();
   $("continueList").querySelectorAll("[data-open]").forEach(b => b.onclick = () => openLesson(b.dataset.open));
+  renderDaily();
 }
 function categoryCardHtml(list, quiet) {
   return list.map(c => {
@@ -256,10 +291,16 @@ function openLesson(id) {
   if (activeLesson) closeModal(true);
   activeLesson = l; lastSaveAt = Date.now(); lastSavedPos = -1;
   const p = progressFor(id), isMp3 = l.type === "mp3";
-  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(audioSrc(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label><div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
+  const dailyHint = l.dailyTask ? `<p class="form-hint" id="dailyHint" style="margin:8px 0 0">📋 這是每日任務單元：學完後，筆記要寫<b>超過 ${NOTE_MIN} 字</b>（不含空白）並按「儲存筆記」，才算任務完成。<b id="dailyCount" style="margin-left:6px"></b></p>` : "";
+  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(audioSrc(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
   $("lessonModal").classList.remove("hidden"); document.body.classList.add("modal-open");
   $("lessonNote").value = notes.find(n => n.lessonId === id)?.content || "";
   $("saveNote").onclick = () => saveNote(id);
+  if (l.dailyTask) {
+    const ta = $("lessonNote"), cnt = $("dailyCount");
+    const upd = () => { const n = noteLen(ta.value); cnt.textContent = n > NOTE_MIN ? `✅ 目前 ${n} 字，達標！` : `目前 ${n} / ${NOTE_MIN} 字`; cnt.style.color = n > NOTE_MIN ? "#16835f" : "#b18b4b"; };
+    ta.addEventListener("input", upd); upd();
+  }
   if (isMp3) setupAudio(p); else setupYoutube(l, p);
 }
 // 自製 YouTube 播放介面：隱藏 YouTube 標題列／標誌，並用透明遮罩擋住點擊與右鍵
@@ -296,11 +337,11 @@ async function saveProgress(id, patch) {
   const data = { ...prior, ...patch };
   delete data.updatedAt;
   progressMap[id] = { ...data, updatedAt: nowStamp() }; // 先更新本機畫面，再寫入雲端
-  if (patch.completed && !prior.completed) { paintLessonProgress(); toast("恭喜完成本單元！"); }
+  if (patch.completed && !prior.completed) { paintLessonProgress(); toast("恭喜完成本單元！"); game.onLessonComplete(id); }
   try { await setDoc(doc(db, "users", currentUser.uid, "progress", id), { ...data, updatedAt: serverTimestamp() }, { merge: true }); }
   catch (e) { console.error("進度儲存失敗", e); }
 }
-function completeLesson(id) { if (id) saveProgress(id, { position: 0, percent: 100, completed: true }); }
+function completeLesson(id) { if (id) { saveProgress(id, { position: 0, percent: 100, completed: true }); game.onLessonEnd(id); } }
 function updateProgressUI(percent) {
   if (!activeLesson) return; const b = $("lessonProgressBar"), t = $("lessonProgressText"); if (!b || !t) return;
   if (progressFor(activeLesson.id).completed) { paintLessonProgress(); return; }
@@ -326,6 +367,7 @@ function setupAudio(p) {
   };
   ["loadedmetadata", "canplay", "playing"].forEach(ev => audio.addEventListener(ev, tryResume));
   audio.addEventListener("timeupdate", () => {
+    game.listenTick();
     if (!isFinite(audio.duration) || audio.duration <= 0) return;
     if (!done && audio.currentTime < resumePos - 2) return; // 續播位置尚未套用前，不要把 0 秒寫回去
     snapshotProgress(false);
@@ -369,7 +411,7 @@ function setupYoutube(l, p) {
     if (!dragging) seek.value = Math.round(m.pos / m.dur * 1000);
     timeEl.textContent = fmtTime(m.pos) + " / " + fmtTime(m.dur);
   };
-  const tick = () => { paintTime(); snapshotProgress(false); };
+  const tick = () => { paintTime(); snapshotProgress(false); game.listenTick(); };
   const toggle = () => {
     if (!ytPlayer || typeof ytPlayer.getPlayerState !== "function") return;
     const s = ytPlayer.getPlayerState();
@@ -433,8 +475,8 @@ function closeModal(silent) {
 document.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => closeModal()));
 document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (readerOpen) closeReader(); else if (activeLesson) closeModal(); });
 // 手機切到背景、鎖屏、關閉分頁時，盡量把最後進度存起來
-document.addEventListener("visibilitychange", () => { if (document.hidden) snapshotProgress(true); });
-window.addEventListener("pagehide", () => snapshotProgress(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) { snapshotProgress(true); game.flush(); } });
+window.addEventListener("pagehide", () => { snapshotProgress(true); game.flush(); });
 
 /* ───────────── 閱讀（FlipHTML5 電子書） ───────────── */
 let readerOpen = false;
@@ -481,6 +523,7 @@ async function saveNote(lessonId) {
       notes.push({ id: lessonId, ...data, createdAt: nowStamp(), updatedAt: nowStamp() }); toast("筆記已儲存");
     }
     $("notesCount").textContent = notes.length;
+    game.onNote(lessonId, content); // 不論是新增／修改／刪除都通知（game.js 會重新判斷每日任務是否達成）
   } catch (e) { console.error(e); toast("筆記儲存失敗：" + (e.code || e.message)); }
   finally { savingNote = false; if (btn.isConnected) btn.disabled = false; }
 }
@@ -521,12 +564,12 @@ $("lessonForm").onsubmit = async e => {
   if (!mediaId) { toast(type === "mp3" ? "無法辨識 MP3 來源：請貼 Drive 檔案連結／ID，或 https 開頭的 MP3 網址，或 audio/檔名.mp3" : "無法辨識 YouTube 連結：請貼完整影片網址或 11 碼影片 ID"); return; }
   const form = e.target;
   await run(async () => {
-    await addDoc(collection(db, "lessons"), { type, categoryId, title, description: $("lessonDesc").value.trim(), mediaId, createdAt: serverTimestamp() });
+    await addDoc(collection(db, "lessons"), { type, categoryId, title, description: $("lessonDesc").value.trim(), mediaId, dailyTask: !!$("lessonDaily")?.checked, createdAt: serverTimestamp() });
     form.reset(); applyLessonTypeUI(); await reload(false);
   }, "學習內容已新增");
 };
 const moveBtns = (kind, id, i, n) => `<button class="mini-btn" data-move="${kind}:${esc(id)}:-1" ${i === 0 ? "disabled" : ""} title="上移" aria-label="上移">↑</button><button class="mini-btn" data-move="${kind}:${esc(id)}:1" ${i === n - 1 ? "disabled" : ""} title="下移" aria-label="下移">↓</button>`;
-const adminLessonRow = (l, i, n) => `<div class="admin-item" style="padding-left:25px"><div><b>${esc(l.title)}</b><small>${l.type === "mp3" ? "MP3" : "YouTube"}</small></div><div class="admin-actions">${i == null ? "" : moveBtns("lesson", l.id, i, n)}<button class="mini-btn" data-editlesson="${esc(l.id)}">編輯</button><button class="mini-btn danger" data-dellesson="${esc(l.id)}">刪除內容</button></div></div>`;
+const adminLessonRow = (l, i, n) => `<div class="admin-item" style="padding-left:25px"><div><b>${esc(l.title)}</b><small>${l.type === "mp3" ? "MP3" : "YouTube"}${l.dailyTask ? " · 📋 每日任務" : ""}</small></div><div class="admin-actions">${i == null ? "" : moveBtns("lesson", l.id, i, n)}<button class="mini-btn" data-daily="${esc(l.id)}">${l.dailyTask ? "取消每日任務" : "設為每日任務"}</button><button class="mini-btn" data-editlesson="${esc(l.id)}">編輯</button><button class="mini-btn danger" data-dellesson="${esc(l.id)}">刪除內容</button></div></div>`;
 // 把同一專區的分類（或同一分類內的課程）依目前順序重新編號，交換位置後一次寫入
 async function moveItem(kind, id, dir) {
   const item = (kind === "category" ? categories : lessons).find(x => x.id === id); if (!item) return;
@@ -547,6 +590,8 @@ async function loadAdmin() {
   renderBrandAdmin();
   const orphans = lessons.filter(l => !categories.some(c => c.id === l.categoryId));
   const TYPE_LABEL = { mp3: "MP3 聆聽學習", nutrition: "營養課程" };
+  const dailyN = lessons.filter(l => l.dailyTask).length;
+  if ($("dailyAdminCount")) $("dailyAdminCount").textContent = `目前共 ${dailyN} 個單元設為每日任務`;
   $("adminContentList").innerHTML = ["mp3", "nutrition"].map(type => {
     const cats = categories.filter(c => c.type === type); if (!cats.length) return "";
     return `<p class="eyebrow" style="margin:18px 0 6px">${TYPE_LABEL[type]}</p>` + cats.map((c, ci) => {
@@ -557,6 +602,11 @@ async function loadAdmin() {
     || "<div class='empty-state'>尚未建立分類。</div>";
   const box = $("adminContentList");
   box.querySelectorAll("[data-move]").forEach(b => b.onclick = () => { const [kind, id, dir] = b.dataset.move.split(":"); moveItem(kind, id, Number(dir)); });
+  // 每日任務：把單元設為／取消「每日任務候選」（學員每天由這些單元中，挑出尚未 100% 完成的）
+  box.querySelectorAll("[data-daily]").forEach(b => b.onclick = () => run(async () => {
+    const l = lessons.find(x => x.id === b.dataset.daily); if (!l) return;
+    await updateDoc(doc(db, "lessons", l.id), { dailyTask: !l.dailyTask }); await reload(false);
+  }, "已更新每日任務設定"));
   box.querySelectorAll("[data-togglecat]").forEach(b => b.onclick = () => run(async () => {
     const c = categories.find(x => x.id === b.dataset.togglecat);
     await updateDoc(doc(db, "categories", c.id), { requiresApproval: !c.requiresApproval }); await reload(false);
@@ -673,6 +723,7 @@ document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-admin-tab]").forEach(x => x.classList.toggle("active", x === b));
   document.querySelectorAll(".admin-pane").forEach(x => x.classList.add("hidden"));
   $("admin-" + b.dataset.adminTab).classList.remove("hidden");
+  if (b.dataset.adminTab === "game") game.renderAdmin();
 });
 // 封面圖片：在瀏覽器內縮小成最長邊 420px 的 JPEG，直接存進 Firestore（免費、不需要 Firebase Storage）
 function fileToCover(file) {
