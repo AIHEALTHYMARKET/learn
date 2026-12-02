@@ -106,8 +106,11 @@ service cloud.firestore {
 
         // 寫入時才檢查：該課程存在、且本人有權限讀取該課程所屬分類
         allow create, update: if signedIn() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(["percent", "completed", "position", "started", "updatedAt"])
-          && exists(/databases/$(database)/documents/lessons/$(lessonId))
+          && request.resource.data.keys().hasOnly(["percent", "completed", "position", "started", "updatedAt", "watched", "dur"])
+&& request.resource.data.get('watched', '') is string
+&& request.resource.data.get('watched', '').size() <= 20000
+&& request.resource.data.get('dur', 0) is number
+&& exists(/databases/$(database)/documents/lessons/$(lessonId))
           && canReadCategory(get(/databases/$(database)/documents/lessons/$(lessonId)).data.categoryId);
 
         allow delete: if signedIn() && request.auth.uid == uid;
