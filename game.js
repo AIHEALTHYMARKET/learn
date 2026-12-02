@@ -637,9 +637,10 @@ function setZone(z, spawn) {
   }, 260);
 }
 function go(k) {
-  function go(k) { if (zone !== "town") { setZone("town", k === "town" ? "house" : k); return; } world.goto(k === "town" ? "house" : k); }
-  else if (k === "meeting" || k === "lake" || k === "car" || k === "court" || k === "fruity" || k === "npc" || k === "cinema" || k === "snake" || k === "hoops") {  zone === "town" ? world.goto(k) : setZone("town", k); }
-  else { zone === "home" ? world.goto(k) : setZone("home", k); }
+  // 自己的家、花園、車庫已合併進住宅區，所有地點都在 town 世界裡
+  const spot = k === "town" ? "house" : k;
+  if (zone !== "town") { setZone("town", spot); return; }
+  world.goto(spot);
 }
 
 export const goPlace = k => { if (state) setTimeout(() => { if (world) go(k); }, 80); };
