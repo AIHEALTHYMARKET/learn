@@ -515,6 +515,13 @@ function openCat(id) {
 const openView = v => { closeMenu(); document.querySelector(`.nav-item[data-view="${v}"]`)?.click(); };
 // 點停車位上的車：在遊戲畫面內打開「車庫」
 const openGarage = () => openMenu("car");
+const openHome = () => {
+  const sh = $("gSheet"); if (!sh) return;
+  sh.innerHTML = `<div class="g-sheet-head"><b>🏠 我的家・學習分類</b><button type="button" data-x aria-label="關閉">×</button></div><div class="g-sheet-list">${cats.map(c => `<button type="button" class="g-plant" data-c="${esc(c.id)}"><b>${esc(c.name)}</b><small>${allowed(c) ? (c.type === "nutrition" ? "營養課程" : "MP3 聆聽學習") : "🔒 需申請進入"}</small></button>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>`;
+  sh.classList.remove("hidden");
+  sh.querySelector("[data-x]").onclick = closeSheet;
+  sh.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { closeSheet(); openCat(b.dataset.c); });
+};
 
 function startLoop() {
   const c = $("gCanvas"); if (!c || !state) return;
@@ -524,17 +531,17 @@ function startLoop() {
       theme: () => { const lv = sceneOf(rank); return { ...SCENES[lv], lv, tier: lv, rank }; },
       look: () => look(state.equipped), deco: () => state.deco | 0, cats: () => cats, allowed, openCat, openView };
     if (zone === "town") {
-      fishLoad(); selfHouse(); startPresence();
-      world = createTown({ ...base, db, admin, scenes: SCENES, uid: user.uid, myName: user.displayName || "我", houses: houseList, houseVer: () => houseVer + ":" + sceneOf(rank) + ":" + (state.deco | 0) + ":" + parkedIds().join(","), others: othersNow, report, enterHome: () => setZone("home", "house"), spawn: spawnAt,
-        note, catchFish, fishCount: () => basket.length, fishValue, sellFish, openFish, award ,
-        fruity: { uid: user.uid, info: fruityInfo, start: fruityStart, watchAd: fruityWatchAd, reward: fruityReward, ask },
-        npc: { daily, goTask, openMenu: t => openMenu(t), goPlace: k => go(k) },
-        cinema: cinemaApi,
-        hoops: { uid: user.uid, name: (user.displayName || "學員").slice(0, 12), db, now: () => Date.now() + clockOff, ask, info: hoopInfo, reward: hoopReward },
-        music: musicApi,
-        pickle: createPickle({ db, uid: user.uid, name: (user.displayName || "學員").slice(0, 12), note, reward: pickleReward })
-});
-      spawnAt = "";
+          fishLoad(); selfHouse(); startPresence();
+    world = createTown({ ...base, db, admin, scenes: SCENES, uid: user.uid, myName: user.displayName || "我", houses: houseList, houseVer: () => houseVer + ":" + sceneOf(rank) + ":" + (state.deco | 0) + ":" + parkedIds().join(","), others: othersNow, report, spawn: spawnAt,
+      garden: gardenSnapshot, plant: openSheet, waterPlot, harvest, openGarage, openHome, openMenu: t => openMenu(t),
+      note, catchFish, fishCount: () => basket.length, fishValue, sellFish, openFish, award,
+      fruity: { uid: user.uid, info: fruityInfo, start: fruityStart, watchAd: fruityWatchAd, reward: fruityReward, ask },
+      npc: { daily, goTask, openMenu: t => openMenu(t), goPlace: k => go(k) },
+      cinema: cinemaApi,
+      hoops: { uid: user.uid, name: (user.displayName || "學員").slice(0, 12), db, now: () => Date.now() + clockOff, ask, info: hoopInfo, reward: hoopReward },
+      music: musicApi,
+      pickle: createPickle({ db, uid: user.uid, name: (user.displayName || "學員").slice(0, 12), note, reward: pickleReward }) });
+    spawnAt = "";
     } else {
       stopPresence();
       world = createWorld({ ...base, cars: parkedIds, garden: gardenSnapshot, plant: openSheet, waterPlot, harvest, openGarage });
@@ -630,7 +637,7 @@ function setZone(z, spawn) {
   }, 260);
 }
 function go(k) {
-  if (k === "town") { zone === "town" ? world.goto("house") : setZone("town"); }
+  function go(k) { if (zone !== "town") { setZone("town", k === "town" ? "house" : k); return; } world.goto(k === "town" ? "house" : k); }
   else if (k === "meeting" || k === "lake" || k === "car" || k === "court" || k === "fruity" || k === "npc" || k === "cinema" || k === "snake" || k === "hoops") {  zone === "town" ? world.goto(k) : setZone("town", k); }
   else { zone === "home" ? world.goto(k) : setZone("home", k); }
 }
