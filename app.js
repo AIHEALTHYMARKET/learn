@@ -14,6 +14,26 @@ const SAVE_EVERY_MS = 20000;
 const NOTE_MIN = 50;
 const noteLen = s => Array.from(String(s ?? "").replace(/\s/g, "")).length;
 
+/* ───────────── Dropbox 音檔連結 ─────────────
+   Dropbox 的分享連結（…?dl=0）是網頁，不能直接給 <audio> 播放。
+   這裡把它轉成直連網址：網域換成 dl.dropboxusercontent.com，並改成 raw=1。
+   舊的 Drive 課程與 audio/檔名.mp3 完全不受影響。 */
+const DROPBOX_RE = /^\s*https?:\/\/([a-z0-9-]+\.)?(dropbox\.com|dropboxusercontent\.com)\//i;
+const isDropbox = s => typeof s === "string" && DROPBOX_RE.test(s);
+function dropboxDirect(raw) {
+  try {
+    const u = new URL(String(raw).trim());
+    u.hostname = "dl.dropboxusercontent.com";
+    u.searchParams.delete("dl");
+    u.searchParams.set("raw", "1");
+    return u.toString();
+  } catch (_) { return ""; }
+}
+// 新增／編輯課程時：Dropbox 連結直接轉成直連網址；其他來源照舊交給 parseMp3Source
+const mp3Id = raw => isDropbox(raw) ? dropboxDirect(raw) : parseMp3Source(raw);
+// 播放時：Dropbox 一律再轉一次（舊資料存的若是分享連結也能播）；其他照舊用 audioSrc
+const mp3Src = id => isDropbox(id) ? dropboxDirect(id) : audioSrc(id);
+
 const $ = id => document.getElementById(id);
 const configMissing = !firebaseConfig || Object.values(firebaseConfig).some(v => !v || /YOUR_/.test(String(v)));
 let auth = null, db = null;
@@ -292,7 +312,7 @@ function openLesson(id) {
   activeLesson = l; lastSaveAt = Date.now(); lastSavedPos = -1;
   const p = progressFor(id), isMp3 = l.type === "mp3";
   const dailyHint = l.dailyTask ? `<p class="form-hint" id="dailyHint" style="margin:8px 0 0">📋 這是每日任務單元：學完後，筆記要寫<b>超過 ${NOTE_MIN} 字</b>（不含空白）並按「儲存筆記」，才算任務完成。<b id="dailyCount" style="margin-left:6px"></b></p>` : "";
-  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(audioSrc(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
+  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(mp3Src(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
   $("lessonModal").classList.remove("hidden"); document.body.classList.add("modal-open");
   $("lessonNote").value = notes.find(n => n.lessonId === id)?.content || "";
   $("saveNote").onclick = () => saveNote(id);
@@ -375,8 +395,13 @@ function setupAudio(p) {
   audio.addEventListener("pause", () => { if (!audio.ended) snapshotProgress(true); });
   audio.addEventListener("ended", () => completeLesson(activeLesson?.id));
   // Drive 檔案播放失敗時：依序換備援網址 → 仍失敗就改用 Drive 內建播放器（可聽，但無法自動記錄進度）
+  // Dropbox 連結沒有備援網址，失敗時直接顯示錯誤說明
   let srcIdx = 0;
   audio.addEventListener("error", () => {
+    if (isDropbox(activeLesson?.mediaId)) {
+      showMediaError("Dropbox 音檔無法播放：請確認分享連結的權限是「任何擁有連結的人」，且連結指向的是 MP3 檔案本身。");
+      return;
+    }
     const id = driveIdOf(activeLesson?.mediaId);
     if (id) {
       const list = driveSources(id);
@@ -539,9 +564,9 @@ function refreshCategoryOptions() {
 }
 function applyLessonTypeUI() {
   const nut = $("lessonType").value === "nutrition";
-  $("mediaLabelText").textContent = nut ? "YouTube 影片連結" : "MP3 來源（Google Drive 連結／檔案 ID，或 https 直連網址，或倉庫內路徑）";
-  $("lessonMedia").placeholder = nut ? "貼上 YouTube 網址或 11 碼影片 ID" : "例如 Drive 分享連結，或 audio/lesson1.mp3";
-  $("mediaHint").textContent = nut ? "使用可嵌入播放的 YouTube 影片。私人影片無法播放。" : "Drive 檔案需設為「知道連結的任何人可檢視」。也可把 MP3 放進 GitHub 倉庫的 audio 資料夾，填 audio/檔名.mp3（較穩定）。";
+  $("mediaLabelText").textContent = nut ? "YouTube 影片連結" : "MP3 來源（Dropbox 分享連結，或 https 直連網址，或倉庫內路徑；也相容舊的 Google Drive 連結）";
+  $("lessonMedia").placeholder = nut ? "貼上 YouTube 網址或 11 碼影片 ID" : "例如 Dropbox 分享連結，或 audio/lesson1.mp3";
+  $("mediaHint").textContent = nut ? "使用可嵌入播放的 YouTube 影片。私人影片無法播放。" : "在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），把整段連結貼上即可，系統會自動轉成可直接播放的網址。也可把 MP3 放進 GitHub 倉庫的 audio 資料夾，填 audio/檔名.mp3。";
   refreshCategoryOptions();
 }
 $("lessonType").onchange = applyLessonTypeUI;
@@ -560,8 +585,8 @@ $("lessonForm").onsubmit = async e => {
   const type = $("lessonType").value, categoryId = $("lessonCategory").value, title = $("lessonTitle").value.trim(), raw = $("lessonMedia").value;
   if (!categoryId) { toast("請先新增分類"); return; }
   if (!title) { toast("請輸入內容標題"); return; }
-  const mediaId = type === "mp3" ? parseMp3Source(raw) : parseYoutube(raw);
-  if (!mediaId) { toast(type === "mp3" ? "無法辨識 MP3 來源：請貼 Drive 檔案連結／ID，或 https 開頭的 MP3 網址，或 audio/檔名.mp3" : "無法辨識 YouTube 連結：請貼完整影片網址或 11 碼影片 ID"); return; }
+  const mediaId = type === "mp3" ? mp3Id(raw) : parseYoutube(raw);
+  if (!mediaId) { toast(type === "mp3" ? "無法辨識 MP3 來源：請貼 Dropbox 分享連結，或 https 開頭的 MP3 網址，或 audio/檔名.mp3" : "無法辨識 YouTube 連結：請貼完整影片網址或 11 碼影片 ID"); return; }
   const form = e.target;
   await run(async () => {
     await addDoc(collection(db, "lessons"), { type, categoryId, title, description: $("lessonDesc").value.trim(), mediaId, dailyTask: !!$("lessonDaily")?.checked, createdAt: serverTimestamp() });
@@ -630,15 +655,15 @@ async function loadAdmin() {
   box.querySelectorAll("[data-editlesson]").forEach(btn => btn.onclick = () => {
     const id = btn.dataset.editlesson; if (box.querySelector(`[data-editform="${id}"]`)) return;
     const l = lessons.find(x => x.id === id); if (!l) return;
-    const cur = l.type === "mp3" ? (driveIdOf(l.mediaId) ? `https://drive.google.com/file/d/${l.mediaId}/view` : l.mediaId) : `https://youtu.be/${l.mediaId}`;
+    const cur = l.type === "mp3" ? (!isDropbox(l.mediaId) && driveIdOf(l.mediaId) ? `https://drive.google.com/file/d/${l.mediaId}/view` : l.mediaId) : `https://youtu.be/${l.mediaId}`;
     const row = btn.closest(".admin-item");
-    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>內容標題<input class="ef-title" required value="${esc(l.title)}"></label><label>內容說明<input class="ef-desc" value="${esc(l.description || "")}"></label><label>${l.type === "mp3" ? "MP3 來源連結" : "YouTube 連結"}<input class="ef-media" required value="${esc(cur)}"></label><div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
+    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>內容標題<input class="ef-title" required value="${esc(l.title)}"></label><label>內容說明<input class="ef-desc" value="${esc(l.description || "")}"></label><label>${l.type === "mp3" ? "MP3 來源連結（Dropbox 分享連結即可）" : "YouTube 連結"}<input class="ef-media" required value="${esc(cur)}"></label><div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
     const form = row.nextElementSibling;
     form.querySelector(".ef-cancel").onclick = () => form.remove();
     form.onsubmit = async e => {
       e.preventDefault();
       const title = form.querySelector(".ef-title").value.trim(), raw = form.querySelector(".ef-media").value;
-      const mediaId = l.type === "mp3" ? parseMp3Source(raw) : parseYoutube(raw);
+      const mediaId = l.type === "mp3" ? mp3Id(raw) : parseYoutube(raw);
       if (!title) { toast("請輸入標題"); return; }
       if (!mediaId) { toast(l.type === "mp3" ? "無法辨識 MP3 來源" : "無法辨識 YouTube 連結"); return; }
       await run(async () => { await updateDoc(doc(db, "lessons", id), { title, description: form.querySelector(".ef-desc").value.trim(), mediaId }); await reload(false); }, "已更新");
