@@ -13,6 +13,10 @@ const SAVE_EVERY_MS = 20000;
 // 每日任務：筆記必須「超過」這個字數（不含空白）才算任務完成
 const NOTE_MIN = 50;
 const noteLen = s => Array.from(String(s ?? "").replace(/\s/g, "")).length;
+// 完成判定：實際「連續播放過」的秒數，必須涵蓋整個檔案。
+// 容許少量誤差（秒），避免因為最後一個 timeupdate 沒剛好落在結尾而永遠無法完成。
+// 想要完全嚴格就改成 0。
+const COMPLETE_TOLERANCE_SEC = 2;
 
 /* ───────────── Dropbox 音檔連結 ─────────────
    Dropbox 的分享連結（…?dl=0）是網頁，不能直接給 <audio> 播放。
@@ -304,15 +308,101 @@ function openCategory(id) {
   box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openLesson(b.dataset.open));
 }
 
+/* ───────────── 實際觀看涵蓋範圍（防止拖到最後就完成） ─────────────
+   原理：只在「正在連續播放」時，把「上一次位置 → 這一次位置」這一段記為「已看過」。
+   - 拖動進度條（位置突然大幅跳動）→ 那一跳不算
+   - 倍速播放 → 媒體位置照樣前進，所以照常計入
+   - 看過的區間合併成 [起,迄] 清單，存成字串 "0.0-120.5,300.0-410.2" 寫進 progress 文件的 watched 欄位
+   - 完成 ＝ 已看過的總秒數 ≥ 總長度 − COMPLETE_TOLERANCE_SEC */
+let cov = null; // { id, dur, ranges:[[a,b],...], lastPos, lastAt, dirty }
+function parseRanges(s) {
+  if (typeof s !== "string" || !s) return [];
+  const out = [];
+  s.split(",").forEach(part => {
+    const [a, b] = part.split("-").map(Number);
+    if (isFinite(a) && isFinite(b) && b > a && a >= 0) out.push([a, b]);
+  });
+  return mergeRanges(out);
+}
+function mergeRanges(list) {
+  const arr = list.slice().sort((x, y) => x[0] - y[0]), out = [];
+  for (const r of arr) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + 0.05) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+const serializeRanges = ranges => ranges.map(r => r[0].toFixed(1) + "-" + r[1].toFixed(1)).join(",");
+const coveredSec = ranges => ranges.reduce((s, r) => s + (r[1] - r[0]), 0);
+function startCoverage(lesson) {
+  const p = progressFor(lesson.id);
+  cov = { id: lesson.id, dur: Number(p.dur) > 0 ? Number(p.dur) : 0, ranges: parseRanges(p.watched), lastPos: null, lastAt: 0, dirty: false };
+}
+// 第一個沒看過的位置（秒）。找不到就回傳 null
+function firstGap() {
+  if (!cov || !cov.dur) return null;
+  let t = 0;
+  for (const [a, b] of cov.ranges) { if (a > t + 0.5) return t; t = Math.max(t, b); }
+  return t < cov.dur - COMPLETE_TOLERANCE_SEC ? t : null;
+}
+function mediaPlaying() {
+  try {
+    if (!activeLesson) return false;
+    if (activeLesson.type === "mp3") return !!audioEl && !audioEl.paused && !audioEl.seeking && !audioEl.ended;
+    return !!ytPlayer && typeof ytPlayer.getPlayerState === "function" && ytPlayer.getPlayerState() === 1;
+  } catch (_) { return false; }
+}
+function mediaRate() {
+  try {
+    if (activeLesson?.type === "mp3") return audioEl?.playbackRate || 1;
+    return (ytPlayer && typeof ytPlayer.getPlaybackRate === "function" && ytPlayer.getPlaybackRate()) || 1;
+  } catch (_) { return 1; }
+}
+// 每次 timeupdate／計時器呼叫：把「連續播放」的這一小段記為已看
+function trackTick() {
+  if (!cov || !activeLesson || cov.id !== activeLesson.id) return;
+  const m = currentMedia(); if (!m || !isFinite(m.dur) || m.dur <= 0 || !isFinite(m.pos)) return;
+  cov.dur = m.dur;
+  if (!mediaPlaying()) { cov.lastPos = null; return; }
+  const now = Date.now(), pos = Math.min(Math.max(m.pos, 0), m.dur);
+  if (cov.lastPos !== null) {
+    const delta = pos - cov.lastPos, elapsed = (now - cov.lastAt) / 1000;
+    // 合理的前進量 ≈ 經過的真實時間 × 播放速度（再放寬 1.5 倍＋1 秒給網路／計時器抖動）。
+    // 超過就是拖動進度條（或跳段），這一跳不算。
+    if (delta > 0 && delta <= elapsed * mediaRate() * 1.5 + 1) {
+      cov.ranges = mergeRanges([...cov.ranges, [cov.lastPos, pos]]);
+      cov.dirty = true;
+    }
+  }
+  cov.lastPos = pos; cov.lastAt = now;
+}
+// 播放自然結束：把最後一小段補進去（結束事件前最後一次 timeupdate 通常差一點點）
+function endCoverage() {
+  if (!cov || !cov.dur) return;
+  if (cov.lastPos !== null && cov.dur - cov.lastPos <= 3 && cov.dur - cov.lastPos > 0) {
+    cov.ranges = mergeRanges([...cov.ranges, [cov.lastPos, cov.dur]]); cov.dirty = true;
+  }
+  cov.lastPos = null;
+}
+// 播放結束後若沒有達標：告訴學員還漏了多少、最早漏在哪
+function notifyIncomplete(id) {
+  if (!cov || !activeLesson || activeLesson.id !== id || progressFor(id).completed || !cov.dur) return;
+  const missing = Math.max(0, Math.ceil((1 - coveredSec(cov.ranges) / cov.dur) * 100));
+  const g = firstGap();
+  toast(`還有約 ${missing}% 沒有完整看完${g !== null ? `（最早漏在 ${fmtTime(g)}）` : ""}，補看後才會算完成`);
+}
+
 /* ───────────── 學習內容視窗（MP3／YouTube） ───────────── */
 function openLesson(id) {
   const l = lessons.find(x => x.id === id), c = categories.find(x => x.id === l?.categoryId);
   if (!l || !c || !categoryAllowed(c)) { toast("你沒有權限進入此內容"); return; }
   if (activeLesson) closeModal(true);
   activeLesson = l; lastSaveAt = Date.now(); lastSavedPos = -1;
+  startCoverage(l);
   const p = progressFor(id), isMp3 = l.type === "mp3";
   const dailyHint = l.dailyTask ? `<p class="form-hint" id="dailyHint" style="margin:8px 0 0">📋 這是每日任務單元：學完後，筆記要寫<b>超過 ${NOTE_MIN} 字</b>（不含空白）並按「儲存筆記」，才算任務完成。<b id="dailyCount" style="margin-left:6px"></b></p>` : "";
-  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(mp3Src(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
+  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(mp3Src(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div><small class="muted" style="font-size:11px">進度依「實際連續播放過的時間」計算，拖動進度條跳過的部分不會算（倍速可以）。</small></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
   $("lessonModal").classList.remove("hidden"); document.body.classList.add("modal-open");
   $("lessonNote").value = notes.find(n => n.lessonId === id)?.content || "";
   $("saveNote").onclick = () => saveNote(id);
@@ -334,23 +424,24 @@ function currentMedia() {
   if (ytPlayer && typeof ytPlayer.getCurrentTime === "function" && typeof ytPlayer.getDuration === "function") return { pos: ytPlayer.getCurrentTime(), dur: ytPlayer.getDuration() };
   return null;
 }
-function livePercent(lesson, m) {
-  const prior = progressFor(lesson.id); if (prior.completed) return 100;
-  const raw = Math.min(99, Math.floor(m.pos / m.dur * 100));
-  return Math.max(prior.percent || 0, m.pos >= 5 ? Math.max(1, raw) : raw); // 往回拖不會讓進度倒退
-}
 // 儲存目前進度。force=true 會略過節流（暫停、關閉視窗、切到背景時使用）。
+// 進度百分比＝「實際看過的秒數 ÷ 總長度」；全部看完才會變成「已完成」。
 async function snapshotProgress(force = false) {
-  const lesson = activeLesson, m = currentMedia();
-  if (!lesson || !m || !isFinite(m.dur) || m.dur <= 0 || !isFinite(m.pos)) return;
-  const pct = livePercent(lesson, m);
+  const lesson = activeLesson; if (!lesson || !cov || cov.id !== lesson.id) return;
+  trackTick();
+  const prior = progressFor(lesson.id);
+  if (prior.completed) { paintLessonProgress(); return; }
+  if (!cov.dur || !isFinite(cov.dur)) return;
+  const seen = coveredSec(cov.ranges);
+  if (seen >= cov.dur - COMPLETE_TOLERANCE_SEC) { completeLesson(lesson.id); return; } // 每一段都看過了
+  const pct = Math.min(99, Math.floor(seen / cov.dur * 100));
   updateProgressUI(pct);
+  const m = currentMedia(), pos = m && isFinite(m.pos) ? m.pos : (prior.position || 0);
   const now = Date.now();
   if (!force && now - lastSaveAt < SAVE_EVERY_MS) return;
-  if (!force && Math.abs(m.pos - lastSavedPos) < 1) return;
-  lastSaveAt = now; lastSavedPos = m.pos;
-  const prior = progressFor(lesson.id);
-  await saveProgress(lesson.id, { position: Math.floor(m.pos), percent: pct, completed: !!prior.completed });
+  if (!force && !cov.dirty && Math.abs(pos - lastSavedPos) < 1) return;
+  lastSaveAt = now; lastSavedPos = pos; cov.dirty = false;
+  await saveProgress(lesson.id, { position: Math.floor(pos), percent: pct, completed: false, watched: serializeRanges(cov.ranges), dur: Math.floor(cov.dur) });
 }
 async function saveProgress(id, patch) {
   const prior = progressFor(id);
@@ -361,7 +452,13 @@ async function saveProgress(id, patch) {
   try { await setDoc(doc(db, "users", currentUser.uid, "progress", id), { ...data, updatedAt: serverTimestamp() }, { merge: true }); }
   catch (e) { console.error("進度儲存失敗", e); }
 }
-function completeLesson(id) { if (id) { saveProgress(id, { position: 0, percent: 100, completed: true }); game.onLessonEnd(id); } }
+// 只有在「實際看過的範圍涵蓋整個檔案」時才會被呼叫（snapshotProgress 內判斷）
+function completeLesson(id) {
+  if (!id) return;
+  const patch = { position: 0, percent: 100, completed: true };
+  if (cov && cov.id === id) { patch.watched = serializeRanges(cov.ranges); if (cov.dur > 0) patch.dur = Math.floor(cov.dur); }
+  saveProgress(id, patch); game.onLessonEnd(id);
+}
 function updateProgressUI(percent) {
   if (!activeLesson) return; const b = $("lessonProgressBar"), t = $("lessonProgressText"); if (!b || !t) return;
   if (progressFor(activeLesson.id).completed) { paintLessonProgress(); return; }
@@ -386,6 +483,9 @@ function setupAudio(p) {
     if (ok || ++tries >= 4) { done = true; if (ok) toast("已接續到 " + fmtTime(resumePos)); }
   };
   ["loadedmetadata", "canplay", "playing"].forEach(ev => audio.addEventListener(ev, tryResume));
+  // 一旦發生拖動／跳轉，就重新計算連續播放的起點（跳過的那一段不算）
+  audio.addEventListener("seeking", () => { if (cov) cov.lastPos = null; });
+  audio.addEventListener("play", () => { if (cov) cov.lastPos = null; });
   audio.addEventListener("timeupdate", () => {
     game.listenTick();
     if (!isFinite(audio.duration) || audio.duration <= 0) return;
@@ -393,8 +493,13 @@ function setupAudio(p) {
     snapshotProgress(false);
   });
   audio.addEventListener("pause", () => { if (!audio.ended) snapshotProgress(true); });
-  audio.addEventListener("ended", () => completeLesson(activeLesson?.id));
-  // Drive 檔案播放失敗時：依序換備援網址 → 仍失敗就改用 Drive 內建播放器（可聽，但無法自動記錄進度）
+  audio.addEventListener("ended", () => {
+    const id = activeLesson?.id; if (!id) return;
+    endCoverage();
+    snapshotProgress(true);       // 看滿才會在這裡變成「已完成」
+    notifyIncomplete(id);         // 沒看滿就提示漏了哪裡
+  });
+  // Drive 檔案播放失敗時：依序換備援網址 → 仍失敗就改用 Drive 內建播放器（可聽，但無法記錄進度）
   // Dropbox 連結沒有備援網址，失敗時直接顯示錯誤說明
   let srcIdx = 0;
   audio.addEventListener("error", () => {
@@ -418,9 +523,9 @@ function showDrivePreview(id, diag = "") {
   $("mediaFrame").classList.remove("audio");
   $("mediaFrame").innerHTML = `<iframe src="https://drive.google.com/file/d/${encodeURIComponent(id)}/preview" allow="autoplay" style="width:100%;height:100%;border:0"></iframe>`;
   const e = $("mediaError");
-  e.innerHTML = `已改用 Google Drive 內建播放器。此模式無法自動記錄進度與續播，聽完後請按：<button id="markDone" class="btn btn-primary btn-small" style="margin-left:8px">標記為已完成</button><br><small>${esc(diag)}</small>`;
+  // 內建播放器無法得知實際觀看範圍，所以不再提供「標記為已完成」（否則等於繞過觀看紀錄）
+  e.innerHTML = `已改用 Google Drive 內建播放器。此模式無法記錄學習進度，也無法完成單元；請聯絡管理員改用 Dropbox／直連網址。<br><small>${esc(diag)}</small>`;
   e.classList.remove("hidden");
-  $("markDone").onclick = () => completeLesson(lessonId);
 }
 
 function setupYoutube(l, p) {
@@ -441,7 +546,7 @@ function setupYoutube(l, p) {
     if (!ytPlayer || typeof ytPlayer.getPlayerState !== "function") return;
     const s = ytPlayer.getPlayerState();
     if (s === 1) { ytPlayer.pauseVideo(); return; }
-    if (s === 0) ytPlayer.seekTo(0, true);
+    if (s === 0) { if (cov) cov.lastPos = null; ytPlayer.seekTo(0, true); }
     ytPlayer.playVideo();
     // 少數手機瀏覽器不允許由外層按鈕啟動：2.5 秒沒開始播就暫時讓使用者直接點影片本身
     if (!everPlayed) setTimeout(() => { if (activeLesson?.id === l.id && !everPlayed) { shield.classList.add("passthrough"); toast("請直接點影片中央的播放鍵開始播放"); } }, 2500);
@@ -452,7 +557,11 @@ function setupYoutube(l, p) {
   seek.addEventListener("input", () => { dragging = true; const m = currentMedia(); if (m && m.dur > 0) timeEl.textContent = fmtTime(m.dur * seek.value / 1000) + " / " + fmtTime(m.dur); });
   seek.addEventListener("change", () => {
     const m = currentMedia(); dragging = false;
-    if (m && m.dur > 0) { ytPlayer.seekTo(m.dur * seek.value / 1000, true); setTimeout(() => snapshotProgress(true), 700); }
+    if (m && m.dur > 0) {
+      if (cov) cov.lastPos = null; // 拖動：跳過的區間不算，從新位置重新開始計算
+      ytPlayer.seekTo(m.dur * seek.value / 1000, true);
+      setTimeout(() => snapshotProgress(true), 700);
+    }
   });
   rate.addEventListener("change", () => { try { ytPlayer.setPlaybackRate(parseFloat(rate.value)); } catch (_) { /* 忽略 */ } });
   if (!(box.requestFullscreen || box.webkitRequestFullscreen)) full.style.display = "none"; // iPhone Safari 不支援網頁元素全螢幕
@@ -470,9 +579,15 @@ function setupYoutube(l, p) {
           onReady: () => paintTime(),
           onStateChange: e => {
             state = e.data;
-            if (e.data === 1) { everPlayed = true; stopTicker(); ytTimer = setInterval(tick, 500); setShield("playing"); playBtn.textContent = "❚❚"; paintTime(); }
+            if (e.data === 1) { everPlayed = true; if (cov) cov.lastPos = null; stopTicker(); ytTimer = setInterval(tick, 500); setShield("playing"); playBtn.textContent = "❚❚"; paintTime(); }
             else if (e.data === 2) { stopTicker(); paintTime(); snapshotProgress(true); setShield("paused"); playBtn.textContent = "▶"; }
-            else if (e.data === 0) { stopTicker(); completeLesson(l.id); setShield("ended"); playBtn.textContent = "↻"; }
+            else if (e.data === 0) {
+              stopTicker(); endCoverage();
+              snapshotProgress(true);       // 看滿才會在這裡變成「已完成」
+              notifyIncomplete(l.id);       // 沒看滿就提示漏了哪裡
+              setShield("ended"); playBtn.textContent = "↻";
+            }
+            else if (cov) cov.lastPos = null; // 緩衝、載入中等狀態：中斷連續計算
           },
           onError: e => showMediaError([101, 150, 153].includes(e.data) ? "這支影片不允許嵌入播放，請管理員改用允許嵌入的影片。" : [100].includes(e.data) ? "找不到這支影片（可能已刪除或設為私人）。" : "影片無法播放（代碼 " + e.data + "）。")
         }
@@ -486,7 +601,7 @@ function setupYoutube(l, p) {
 function closeModal(silent) {
   if (document.fullscreenElement && document.exitFullscreen) { try { document.exitFullscreen(); } catch (_) { /* 忽略 */ } }
   if (activeLesson) snapshotProgress(true); // 同步取得目前位置後再關閉播放器，避免遺失最後幾秒
-  const had = activeLesson; activeLesson = null;
+  const had = activeLesson; activeLesson = null; cov = null;
   if (ytTimer) { clearInterval(ytTimer); ytTimer = null; }
   try { audioEl?.pause(); } catch (_) { /* 忽略 */ }
   try { ytPlayer?.destroy?.(); } catch (_) { /* 忽略 */ }
