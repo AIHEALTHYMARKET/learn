@@ -6,12 +6,14 @@
    ・夜間另外加一層冷色的「月光」環境補光（隨亮度 v 淡入淡出），讓遠處也看得到，但仍是夜晚的藍色調。
    ・【室內隱藏】進入會議廳（meeting.js 的 setHall(true) 會送出 "hall-indoor" 事件）時，
      所有路燈的柱子、燈頭、光暈、街道光帶、場地柔光都會隱藏，離開會議廳才恢復，室內畫面不會再看到路燈柱子。
-   ・用法：const L = createLamps(scene); L.setPoints([{x,z}]); L.setRoad([{x,z}]); L.setSpots([{x,z,r}]);
+   ・【放射狀街區】圓環四個方向各有一條街：setRoad 可以一次傳入「多條」中心線（[[{x,z}...], [{x,z}...]...]），
+     也相容舊的單條寫法（[{x,z}...]）。路燈數量上限提高到 1600，住戶多、街道變長也放得下。
+   ・用法：const L = createLamps(scene); L.setPoints([{x,z}]); L.setRoad([[{x,z}...], ...]); L.setSpots([{x,z,r}]);
           每幀 L.update(亮度0~1, 焦點x, 焦點z); 結束 L.destroy()
           另有 L.setIndoor(true/false) 可手動切換室內模式（一般不用，會議廳會自動觸發） */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 
-const CAP = 420, NL = 10, ROAD_W = 78;
+const CAP = 1600, NL = 10, ROAD_W = 78;
 const MOON = 0.85;   // 夜間月光補光的最大強度（想更亮就調高、想更暗就調低）
 function softTex(kind) {
   const cv = document.createElement("canvas"); let x;
@@ -66,16 +68,22 @@ export function createLamps(scene) {
     for (const m of [posts, arms, heads]) { m.count = n; m.instanceMatrix.needsUpdate = true; }
     hg.setAttribute("position", new THREE.BufferAttribute(pos, 3)); hg.computeBoundingSphere();
   }
-  // 順著街道中心線鋪一條光帶（pts: [{x,z}] 由廣場往外）
-  function setRoad(c) {
+  // 順著每條街的中心線鋪一條光帶。roads：[[{x,z}...], ...]（也相容單條 [{x,z}...]），每條由廣場往外
+  function setRoad(roads) {
     if (ribbon) { g.remove(ribbon); ribbon.geometry.dispose(); ribbon = null; }
-    if (!c || c.length < 2) return;
-    const pos = [], uv = [], idx = [];
-    c.forEach((p, i) => {
-      const a = c[Math.max(0, i - 1)], b = c[Math.min(c.length - 1, i + 1)], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
-      pos.push(p.x + nx * ROAD_W, 0.9, p.z + nz * ROAD_W, p.x - nx * ROAD_W, 0.9, p.z - nz * ROAD_W); uv.push(0, i, 1, i);
-      if (i < c.length - 1) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
-    });
+    if (!roads || !roads.length) return;
+    const list = Array.isArray(roads[0]) ? roads : [roads];
+    const pos = [], uv = [], idx = []; let base = 0;
+    for (const c of list) {
+      if (!c || c.length < 2) continue;
+      c.forEach((p, i) => {
+        const a = c[Math.max(0, i - 1)], b = c[Math.min(c.length - 1, i + 1)], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
+        pos.push(p.x + nx * ROAD_W, 0.9, p.z + nz * ROAD_W, p.x - nx * ROAD_W, 0.9, p.z - nz * ROAD_W); uv.push(0, i, 1, i);
+        if (i < c.length - 1) { const k = base + i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      });
+      base += c.length * 2;
+    }
+    if (!idx.length) return;
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
     ribbon = new THREE.Mesh(geo, sMat); ribbon.frustumCulled = false; ribbon.renderOrder = 2; g.add(ribbon);
   }
@@ -90,7 +98,7 @@ export function createLamps(scene) {
   }
   function update(v, fx, fz) {
     v = Math.max(0, Math.min(1, v || 0));
-    bulb.color.copy(cOff).lerp(cOn, v); haloMat.opacity = 0.7 * v; sMat.opacity = 0.62 * v; spMat.opacity = 0.32 * v;
+    bulb.color.copy(cOff).lerp(cOn, v); haloMat.opacity = 0.7 * v; sMat.opacity = 0.42 * v; spMat.opacity = 0.32 * v;
     moon.intensity = MOON * v;
     const vis = v > 0.01 && !indoor;                                   // 室內不顯示光暈／光帶／柔光
     halo.visible = vis; if (ribbon) ribbon.visible = vis; if (spots) spots.visible = vis;
