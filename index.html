@@ -35,7 +35,7 @@
       <div class="side-label">學習空間</div>
       <button class="nav-item active" data-view="home"><span>▦</span><i class="lf">學習總覽</i><i class="ls">總覽</i></button>
       <button class="nav-item" data-view="mp3"><span>♫</span><i class="lf">MP3 聆聽學習</i><i class="ls">MP3</i></button>
-      <button class="nav-item" data-view="nutrition"><span>✧</span><i class="lf">營養課程</i><i class="ls">營養</i></button>
+      <button class="nav-item" data-view="nutrition"><span>✧</span> <i class="lf">視頻課程</i><i class="ls">視頻</i></button>
       <button class="nav-item" data-view="reading"><span>◫</span><i class="lf">閱讀</i><i class="ls">閱讀</i></button>
       <button class="nav-item" data-view="game"><span>♛</span><i class="lf">辦公室遊戲</i><i class="ls">遊戲</i></button>
       <div class="side-label">個人</div>
@@ -70,7 +70,7 @@
         <div class="tip-strip"><span>✦</span><div><b>學習小提醒</b><p>聽完或看完一個單元後，花 30 秒寫下「三個重點、一個可分享的例子」，讓知識更容易被記住。</p></div></div>
       </section>
       <section id="view-mp3" class="view hidden"><div class="section-intro"><p class="eyebrow">AUDIO LIBRARY</p><h1>MP3 聆聽學習</h1><p class="muted">依照主題分類，隨時聆聽、記錄並延續你的學習進度。</p></div><div id="mp3Categories" class="category-grid"></div><div id="mp3Lessons" class="hidden"></div></section>
-      <section id="view-nutrition" class="view hidden"><div class="section-intro"><p class="eyebrow">NUTRITION ACADEMY</p><h1>營養課程</h1><p class="muted">系統化建立營養知識，讓每一次分享都有根據。</p></div><div id="nutritionCategories" class="category-grid"></div><div id="nutritionLessons" class="hidden"></div></section>
+      <section id="view-nutrition" class="view hidden"><div class="section-intro"><p class="eyebrow">NUTRITION ACADEMY</p><h1>視頻課程</h1><p class="muted">系統化建立營養知識，讓每一次分享都有根據。</p></div><div id="nutritionCategories" class="category-grid"></div><div id="nutritionLessons" class="hidden"></div></section>
       <section id="view-reading" class="view hidden"><div class="section-intro"><p class="eyebrow">READING ROOM</p><h1>閱讀</h1><p class="muted">在網站內直接閱讀電子書。</p></div><div id="bookGrid" class="book-grid"></div></section>
 
       <section id="view-game" class="view hidden">
@@ -85,7 +85,7 @@
         <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button></div>
         <div id="admin-content" class="admin-pane">
           <div class="admin-columns"><div class="panel"><h3>新增分類</h3><form id="categoryForm" class="form-stack"><label>所屬專區<select id="categoryType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>分類名稱<input id="categoryName" required placeholder="例如：新人必修"></label><label>簡介<input id="categoryDesc" placeholder="簡短描述"></label><label class="check-row"><input id="categoryApproval" type="checkbox"> 此分類需要管理員審核</label><button class="btn btn-primary">新增分類</button></form></div>
-          <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Dropbox 分享連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），再把整段連結貼上即可（系統會自動轉成可直接播放的網址）。</p><label class="check-row"><input id="lessonDaily" type="checkbox"> 📋 設為每日任務單元（任務官會指派給學員）</label><button class="btn btn-primary">新增學習內容</button></form></div></div>
+          <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">視頻課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Dropbox 分享連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），再把整段連結貼上即可（系統會自動轉成可直接播放的網址）。</p><label class="check-row"><input id="lessonDaily" type="checkbox"> 📋 設為每日任務單元（任務官會指派給學員）</label><button class="btn btn-primary">新增學習內容</button></form></div></div>
           <div class="panel"><div class="panel-heading"><h3>現有課程內容</h3><button id="reloadAdminContent" class="text-btn">重新整理</button></div>
             <p class="form-hint" style="margin:-6px 0 4px">📋 <b>每日任務設定：</b>按單元右邊的「設為每日任務」，任務官小喵每天就會從這些單元中，挑出學員<b>尚未 100% 完成</b>的單元當作學習任務。學員要完整學完該單元，並在筆記寫下<b>超過 50 字</b>（不含空白），任務才算完成；全部完成後，當天所有遊戲不限次數。</p>
             <p class="form-hint" id="dailyAdminCount" style="margin:0 0 8px;color:#b18b4b"></p>
