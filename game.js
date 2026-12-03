@@ -154,7 +154,9 @@ const parkedIds = () => state ? (state.equipped.cars || []).filter(id => CAR_BY[
 
 /* ═════════ 讀取／存檔 ═════════ */
 export async function load(u, isAdm) {
-  await flush();
+    await flush();
+  // 若上次存檔失敗（仍有未寫入的變更），保留記憶體中的進度，不被雲端舊資料覆蓋
+  const keep = dirty && state && user && user.uid === u.uid ? state : null;
   user = u; admin = isAdm;
   const [s, r, rw, rq, cs, ac] = await Promise.all([
     getDoc(doc(db, "users", u.uid, "game", "state")),
@@ -173,8 +175,7 @@ export async function load(u, isAdm) {
     fishCnt: Math.max(0, sv.fishCnt | 0)
   };
   state.equipped.cars = Array.isArray(state.equipped.cars) ? state.equipped.cars.filter(id => CAR_BY[id]) : ["car_bike"];
-    // 若上次存檔失敗，把還沒寫進雲端的 coin 補回來，避免重新整理後消失
-  if (pend.coins || pend.earn) { state.coins += pend.coins; state.totalEarned += pend.earn; dirty = true; }
+    if (keep) state = keep;
   rank = Math.max(0, Math.min(RANKS.length - 1, (r?.exists() ? r.data().rank : 0) | 0));
   rewards = rw ? rw.docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.active !== false).sort((a, b) => (a.cost || 0) - (b.cost || 0)) : [];
   myReqs = rq ? rq.docs.map(x => ({ id: x.id, ...x.data() })).sort((a, b) => secs(b.requestedAt) - secs(a.requestedAt)) : [];
