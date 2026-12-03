@@ -13,14 +13,16 @@ const rid = () => Math.random().toString(36).slice(2, 10);
 const STALE_WAIT = 40000, STALE_ANY = 45000;
 
 export function createPickle(o) {
-  const ref = doc(o.db, "matches", "court1");
+    const gate = o.gate || null; let countedMid = "";
+const ref = doc(o.db, "matches", "court1");
   let pressedStep = -1, D = null, npc = false, me = 0, flyStart = 0, lastChange = Date.now(), busy = -1, awarded = "", lastReward = 0, plan = null, cool = 0, first = true, starting = false;
   const note = m => { try { o.note && o.note(m); } catch (_) { /* 忽略 */ } };
 
-  function setD(nd) {
+    function setD(nd) {
     const prev = D; D = nd;
     if (!npc) me = nd.p1 === o.uid ? 1 : nd.p2 === o.uid ? 2 : 0;
     if (!prev || prev.mid !== nd.mid) lastReward = 0;
+    if (gate && !npc && me && nd.ph === "serve" && countedMid !== nd.mid) { countedMid = nd.mid; gate.use("pickPk"); }   // PK 真的開打才算一次
     if (!prev || prev.step !== nd.step || prev.mid !== nd.mid) {
       lastChange = Date.now();
       if (nd.ph === "fly") flyStart = lastChange;
@@ -29,6 +31,7 @@ export function createPickle(o) {
       }
     }
   }
+
   function clear() { D = null; me = 0; npc = false; plan = null; busy = -1; }
 
   /* 所有狀態改變都走這裡（NPC＝直接改本機；對戰＝交易寫入） */
@@ -107,9 +110,11 @@ export function createPickle(o) {
     },
     sideOf(uid) { return D && !npc ? (D.p1 === uid ? 1 : D.p2 === uid ? 2 : 0) : 0; },
     /* 加入等待中的學員；沒有人就自己在場邊等 */
-    async start() {
-      if (me || starting) return; starting = true;
-      try {
+        async start() {
+      if (me || starting) return;
+      if (gate && gate.blocked("pickPk")) { note("匹克球 PK 已玩滿 3 次，請先看廣告"); gate.ad("pickPk"); return; }
+      starting = true;
+         try {
         const res = await runTransaction(o.db, async tx => {
           const s = await tx.get(ref), now = Date.now(), cur = s.exists() ? s.data() : null;
           if (cur && cur.ph === "wait" && cur.p1 !== o.uid && now - cur.t < STALE_WAIT) { const n = { ...cur, p2: o.uid, n2: o.name, ph: "serve", sv: 1, step: cur.step + 1, t: now, to: 0 }; tx.set(ref, n); return { n }; }
@@ -122,12 +127,15 @@ export function createPickle(o) {
       } catch (e) { console.warn(e); note("無法連線球場（請確認 Firestore Rules 已加入 matches）"); }
       starting = false;
     },
-    async startNpc() {
+        async startNpc() {
       if (me && !npc) await this.leave();
       if (me) return;
+      if (gate && gate.blocked("pickNpc")) { note("NPC 對打已玩滿 3 次，請先看廣告"); gate.ad("pickNpc"); return; }
+      if (gate) gate.use("pickNpc");
       npc = true; me = 1; busy = -1; plan = null;
       setD({ mid: rid(), p1: o.uid, n1: o.name, p2: "npc", n2: "小白（NPC）", s1: 0, s2: 0, sv: 1, step: 0, ph: "serve", ht: 0, dur: 0, q: 0, rl: 0, w: 0, ab: 0, to: 0, t: Date.now() });
     },
+
     serve() { if (D && D.ph === "serve" && me && D.sv === me) commit(serveMut); },
     /* 回擊：回傳 "early"（太早）／"ok" */
     hit() {
