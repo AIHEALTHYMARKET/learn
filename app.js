@@ -56,8 +56,8 @@ let toastTimer;
 const toast = msg => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3200); };
 const isAdminUser = u => !!u?.email && u.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 const isApproved = () => isAdmin || profile?.status === "approved"; // 舊制整體會員資格：目前只用在「需審核的書本」
-// 分類進入權限：營養課程與「需審核」的分類，要先提出申請，管理員核准後才能進入
-const needsApproval = c => c.type === "nutrition" || !!c.requiresApproval;
+// 分類進入權限：有 requiresApproval 欄位就照欄位（視頻課程也能設為公開）；舊的視頻課程沒有欄位時預設需審核
+const needsApproval = c => c.requiresApproval !== undefined ? !!c.requiresApproval : c.type === "nutrition";
 const accessStatus = c => accessMap[c.id] || "";   // "" | "pending" | "approved"
 const categoryAllowed = c => isAdmin || !needsApproval(c) || accessMap[c.id] === "approved";
 const progressFor = id => progressMap[id] || { percent: 0, completed: false, position: 0 };
@@ -170,7 +170,7 @@ function renderShell(reset) {
 // 讀取資料並重畫目前畫面（管理員新增／刪除後不會被踢回首頁）
 async function reload(reset = false) { await loadAll(); renderShell(reset); }
 
-const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "營養課程", reading: "閱讀", game: "辦公室遊戲", notes: "我的筆記", admin: "管理員後台" };
+const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "視頻課程", reading: "閱讀", game: "辦公室遊戲", notes: "我的筆記", admin: "管理員後台" };
 function setView(name, keep = false) {
   if (name === "admin" && !isAdmin) name = "home";
   currentView = name;
@@ -397,7 +397,7 @@ function notifyIncomplete(id) {
   const g = firstGap();
   toast(`還有約 ${missing}% 沒有完整看完${g !== null ? `（最早漏在 ${fmtTime(g)}）` : ""}，補看後才會算完成`);
 }
-// 這一次開啟視窗，真的連續看完整個檔案（重看已完成的課程也算）→ 通知遊戲（廣告：水果遊戲庭、釣魚用）
+// 這一次開啟視窗，真的連續看完整個檔案（重看已完成的課程也算）→ 通知遊戲（廣告：水果遊戲庭、釣魚、投籃機／匹克球用）
 function notifyEnd(id) {
   if (cov && cov.id === id && cov.dur && coveredSec(cov.sess || []) >= cov.dur - COMPLETE_TOLERANCE_SEC) game.onLessonEnd(id);
 }
@@ -411,7 +411,7 @@ function openLesson(id) {
   startCoverage(l);
   const p = progressFor(id), isMp3 = l.type === "mp3";
   const dailyHint = l.dailyTask ? `<p class="form-hint" id="dailyHint" style="margin:8px 0 0">📋 這是每日任務單元：學完後，筆記要寫<b>超過 ${NOTE_MIN} 字</b>（不含空白）並按「儲存筆記」，才算任務完成。<b id="dailyCount" style="margin-left:6px"></b></p>` : "";
-  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "NUTRITION COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(mp3Src(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div><small class="muted" style="font-size:11px">進度依「實際連續播放過的時間」計算，拖動進度條跳過的部分不會算（倍速可以）。</small></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
+  $("modalContent").innerHTML = `<p class="eyebrow">${isMp3 ? "AUDIO LEARNING" : "VIDEO COURSE"} · ${esc(c.name)}</p><h2>${esc(l.title)}</h2><p class="muted" style="font-size:12px">${esc(l.description || "")}</p><div class="media-frame ${isMp3 ? "audio" : "yt"}" id="mediaFrame">${isMp3 ? `<audio id="audioPlayer" controls preload="metadata" playsinline src="${esc(mp3Src(l.mediaId))}"></audio>` : ytBoxHtml()}</div><p id="mediaError" class="error-text hidden"></p><div class="panel-heading"><div><b style="font-size:12px">本單元進度</b><div class="progress-track lesson-progress-track"><i id="lessonProgressBar" style="width:${p.completed ? 100 : (p.percent || 0)}%"></i></div><small class="muted" style="font-size:11px">進度依「實際連續播放過的時間」計算，拖動進度條跳過的部分不會算（倍速可以）。</small></div><span id="lessonProgressText" class="status-pill ${p.completed ? "done" : ""}">${p.completed ? "✓ 已完成" : (p.percent || 0) + "%"}</span></div><div class="note-editor"><label>我的學習筆記<textarea id="lessonNote" rows="5" maxlength="20000" placeholder="記錄重點、案例、未來分享時可以使用的說法..."></textarea></label>${dailyHint}<div class="note-actions"><small class="muted">筆記只會儲存在你的帳號內。</small><button id="saveNote" class="btn btn-primary btn-small">儲存筆記</button></div></div>`;
   $("lessonModal").classList.remove("hidden"); document.body.classList.add("modal-open");
   $("lessonNote").value = notes.find(n => n.lessonId === id)?.content || "";
   $("saveNote").onclick = () => saveNote(id);
@@ -696,13 +696,14 @@ function applyLessonTypeUI() {
   refreshCategoryOptions();
 }
 $("lessonType").onchange = applyLessonTypeUI;
+// 視頻課程新增分類時預設勾選「需審核」，但可以自己取消勾選（設為公開）
 $("categoryType").onchange = () => { $("categoryApproval").checked = $("categoryType").value === "nutrition"; };
 $("categoryForm").onsubmit = async e => {
   e.preventDefault();
   const name = $("categoryName").value.trim(); if (!name) { toast("請輸入分類名稱"); return; }
   const form = e.target;
   await run(async () => {
-    await addDoc(collection(db, "categories"), { type: $("categoryType").value, name, description: $("categoryDesc").value.trim(), requiresApproval: $("categoryType").value === "nutrition" || $("categoryApproval").checked, createdAt: serverTimestamp() });
+    await addDoc(collection(db, "categories"), { type: $("categoryType").value, name, description: $("categoryDesc").value.trim(), requiresApproval: $("categoryApproval").checked, createdAt: serverTimestamp() });
     form.reset(); await reload(false);
   }, "分類已新增");
 };
@@ -740,14 +741,14 @@ async function loadAdmin() {
   refreshCategoryOptions();
   renderBrandAdmin();
   const orphans = lessons.filter(l => !categories.some(c => c.id === l.categoryId));
-  const TYPE_LABEL = { mp3: "MP3 聆聽學習", nutrition: "營養課程" };
+  const TYPE_LABEL = { mp3: "MP3 聆聽學習", nutrition: "視頻課程" };
   const dailyN = lessons.filter(l => l.dailyTask).length;
   if ($("dailyAdminCount")) $("dailyAdminCount").textContent = `目前共 ${dailyN} 個單元設為每日任務`;
   $("adminContentList").innerHTML = ["mp3", "nutrition"].map(type => {
     const cats = categories.filter(c => c.type === type); if (!cats.length) return "";
     return `<p class="eyebrow" style="margin:18px 0 6px">${TYPE_LABEL[type]}</p>` + cats.map((c, ci) => {
-      const ls = lessons.filter(l => l.categoryId === c.id), forced = c.type === "nutrition";
-      return `<div class="admin-item"><div><b>${esc(c.name)}</b><small>${TYPE_LABEL[type]} · ${ls.length} 個單元 · ${forced || c.requiresApproval ? "需審核" : "開放"}</small></div><div class="admin-actions">${moveBtns("category", c.id, ci, cats.length)}${forced ? "" : `<button class="mini-btn" data-togglecat="${esc(c.id)}">${c.requiresApproval ? "改為開放" : "設為審核"}</button>`}<button class="mini-btn danger" data-delcat="${esc(c.id)}">刪除</button></div></div>${ls.map((l, li) => adminLessonRow(l, li, ls.length)).join("")}`;
+      const ls = lessons.filter(l => l.categoryId === c.id), ap = needsApproval(c);
+      return `<div class="admin-item"><div><b>${esc(c.name)}</b><small>${TYPE_LABEL[type]} · ${ls.length} 個單元 · ${ap ? "需審核" : "公開"}</small></div><div class="admin-actions">${moveBtns("category", c.id, ci, cats.length)}<button class="mini-btn" data-togglecat="${esc(c.id)}">${ap ? "設為公開" : "設為審核"}</button><button class="mini-btn danger" data-delcat="${esc(c.id)}">刪除</button></div></div>${ls.map((l, li) => adminLessonRow(l, li, ls.length)).join("")}`;
     }).join("");
   }).join("") + (orphans.length ? `<div class="admin-item"><div><b>未分類內容（分類已被刪除）</b><small>這些內容學員看不到，可在此刪除</small></div></div>${orphans.map(l => adminLessonRow(l)).join("")}` : "")
     || "<div class='empty-state'>尚未建立分類。</div>";
@@ -758,10 +759,11 @@ async function loadAdmin() {
     const l = lessons.find(x => x.id === b.dataset.daily); if (!l) return;
     await updateDoc(doc(db, "lessons", l.id), { dailyTask: !l.dailyTask }); await reload(false);
   }, "已更新每日任務設定"));
+  // 分類公開／審核切換（MP3 與視頻課程都可以）
   box.querySelectorAll("[data-togglecat]").forEach(b => b.onclick = () => run(async () => {
-    const c = categories.find(x => x.id === b.dataset.togglecat);
-    await updateDoc(doc(db, "categories", c.id), { requiresApproval: !c.requiresApproval }); await reload(false);
-  }));
+    const c = categories.find(x => x.id === b.dataset.togglecat); if (!c) return;
+    await updateDoc(doc(db, "categories", c.id), { requiresApproval: !needsApproval(c) }); await reload(false);
+  }, "已更新分類權限"));
   box.querySelectorAll("[data-delcat]").forEach(b => b.onclick = async () => {
     const id = b.dataset.delcat, n = lessons.filter(l => l.categoryId === id).length;
     if (!confirm(`刪除此分類${n ? `，以及分類內的 ${n} 個學習內容` : ""}？此動作無法復原。`)) return;

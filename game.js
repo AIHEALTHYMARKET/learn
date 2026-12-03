@@ -60,6 +60,9 @@ const DECOS = ["花箱", "遮陽棚", "串燈", "花拱門", "圓圓樹籬", "�
 const DAILY_N = 2, NOTE_MIN = 50, DAILY_GOAL = 100;
 // 投籃機：每天最多賺幾 coin（單人＋PK 合計）、PK 獲勝獎勵（平手各拿一半）
 const HP_DAY_CAP = 300, HP_PK_COIN = 60;
+// 投籃機／匹克球：每種模式玩 SP_FREE 次後，要看一次指定廣告才能再玩 SP_FREE 次
+const SP_FREE = 3;
+const SP_MODES = { hoopSolo: "投籃機單人", hoopPk: "投籃機 PK", pickNpc: "匹克球 NPC 對打", pickPk: "匹克球 PK" };
 // 湖畔釣魚：每釣幾條魚要看一次廣告、寶箱機率（1/CHEST_ODDS，不顯示給學員）、寶箱 coin 範圍
 const FISH_ADN = 10, CHEST_ODDS = 21, CHEST_MIN = 300, CHEST_MAX = 1000;
 
@@ -97,6 +100,7 @@ let user = null, admin = false, state = null, rank = 0, rewards = [], myReqs = [
 let adCat = null, adLessons = [], doneMap = {};   // 裝潢廣告：指定分類、其課程、我已學完的課程
 let frCat = null, frLessons = [];   // 水果遊戲庭：指定廣告分類與其課程
 let fsCat = null, fsLessons = [];   // 湖畔釣魚：指定廣告分類與其課程
+let spCat = null, spLessons = [], spPend = "";   // 投籃機／匹克球：指定廣告分類與其課程、正在為哪個模式看廣告
 let dqPool = [], progDone = {}, noteLen = {}, dqLoaded = false;   // 每日任務：任務池（我讀得到的）、我已學完的單元、各單元筆記字數
 let cinShows = [], cinSig = "", clockOff = 0;   // 皇家電影院：場次（內容沒變就不換陣列）、與伺服器時間的差（毫秒）
 let musicTracks = [], musicSig = "";   // 場館音樂：所有場館的曲目（內容沒變就不換陣列）
@@ -119,7 +123,7 @@ const defaults = () => ({
 });
 export function init(o) { ({ db, toast, esc, run } = o); }
 export function reset() { stopPresence(); resMap.clear(); onMap.clear(); zone = "town"; clearInterval(waterT);
-; world?.destroy(); world = null; worldCanvas = null; user = null; admin = false; state = null; rank = 0; rewards = []; myReqs = []; cats = []; access = {}; adCat = null; adLessons = []; doneMap = {}; frCat = null; frLessons = []; fsCat = null; fsLessons = []; dqPool = []; progDone = {}; noteLen = {}; dqLoaded = false; cinShows = []; cinSig = ""; musicTracks = []; musicSig = ""; pend = { coins: 0, earn: 0 }; dirty = false; fqStop(); fqData = null; fqState = "init"; const st = document.querySelector("#view-game .game-stage"); if (st) st.innerHTML = ""; }
+; world?.destroy(); world = null; worldCanvas = null; user = null; admin = false; state = null; rank = 0; rewards = []; myReqs = []; cats = []; access = {}; adCat = null; adLessons = []; doneMap = {}; frCat = null; frLessons = []; fsCat = null; fsLessons = []; spCat = null; spLessons = []; spPend = ""; dqPool = []; progDone = {}; noteLen = {}; dqLoaded = false; cinShows = []; cinSig = ""; musicTracks = []; musicSig = ""; pend = { coins: 0, earn: 0 }; dirty = false; fqStop(); fqData = null; fqState = "init"; const st = document.querySelector("#view-game .game-stage"); if (st) st.innerHTML = ""; }
 const ensureDay = () => { if (state.day?.d !== today()) { state.day = { d: today(), lessons: 0, notes: 0, listenCoins: 0 }; dirty = true; } };
 
 // 遊戲畫面內的提示訊息（不在遊戲畫面時，退回使用全站提示）
@@ -140,8 +144,8 @@ function ask(msg) {
   });
 }
 
-// 分類是否可進入（規則與 app.js 相同：營養課程／需審核分類要先核准）
-const needsApproval = c => c.type === "nutrition" || !!c.requiresApproval;
+// 分類是否可進入（規則與 app.js 相同：有 requiresApproval 欄位就照欄位；舊的視頻課程沒有欄位時預設需審核）
+const needsApproval = c => c.requiresApproval !== undefined ? !!c.requiresApproval : c.type === "nutrition";
 const allowed = c => admin || !needsApproval(c) || access[c.id] === "approved";
 
 // 車位：依房子規格（houses.js 的 cars）：單層小洋房（12%）起有 2 個車位
@@ -177,6 +181,7 @@ export async function load(u, isAdm) {
   await loadAds();
   await loadFruityAds();
   await loadFishAds();
+  await loadSportAds();
   await loadDaily();
   await loadFollow();
   syncClock(); await loadCinema(); await loadMusic();
@@ -416,7 +421,7 @@ function paintDaily() {
   }
   $("gBody").innerHTML = `<p class="form-hint">每天一次：完成「學習任務」${fqVisible() ? "、「跟進網站任務」" : ""}＋「賺 coin 擴建屋子」。學習任務要學完單元，並在該單元寫下超過 ${NOTE_MIN} 字的筆記才算完成。</p>
   <p class="eyebrow" style="margin:6px 0">📚 今日學習任務</p><div class="g-tasks">${tasks}</div>
-  <div class="g-task${d.allDone ? " ok" : ""}"><span>${d.allDone ? "🎮" : "🔒"}</span><div><b>任務獎勵：每項遊戲今天無限玩</b><small>${d.allDone ? "已解鎖！遊戲庭、匹克球今天沒有次數限制" : "完成全部學習任務就解鎖"}</small></div></div>
+  <div class="g-task${d.allDone ? " ok" : ""}"><span>${d.allDone ? "🎮" : "🔒"}</span><div><b>任務獎勵：每項遊戲今天無限玩</b><small>${d.allDone ? "已解鎖！遊戲庭、匹克球、投籃機今天沒有次數限制" : "完成全部學習任務就解鎖"}</small></div></div>
   ${fqHtml}
   <p class="eyebrow" style="margin:14px 0 6px">🏡 今日賺 coin・擴建屋子</p>
   <div class="g-tasks">${row(d.earned >= d.goal, `今天已賺 ${d.earned} / ${d.goal} coin`, `<span class="progress-track" style="display:block;margin-top:6px"><i style="width:${pct}%"></i></span>`)}
@@ -522,7 +527,7 @@ const openView = v => { closeMenu(); document.querySelector(`.nav-item[data-view
 const openGarage = () => openMenu("car");
 const openHome = () => {
   const sh = $("gSheet"); if (!sh) return;
-  sh.innerHTML = `<div class="g-sheet-head"><b>🏠 我的家・學習分類</b><button type="button" data-x aria-label="關閉">×</button></div><div class="g-sheet-list">${cats.map(c => `<button type="button" class="g-plant" data-c="${esc(c.id)}"><b>${esc(c.name)}</b><small>${allowed(c) ? (c.type === "nutrition" ? "營養課程" : "MP3 聆聽學習") : "🔒 需申請進入"}</small></button>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>`;
+  sh.innerHTML = `<div class="g-sheet-head"><b>🏠 我的家・學習分類</b><button type="button" data-x aria-label="關閉">×</button></div><div class="g-sheet-list">${cats.map(c => `<button type="button" class="g-plant" data-c="${esc(c.id)}"><b>${esc(c.name)}</b><small>${allowed(c) ? (c.type === "nutrition" ? "視頻課程" : "MP3 聆聽學習") : "🔒 需申請進入"}</small></button>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>`;
   sh.classList.remove("hidden");
   sh.querySelector("[data-x]").onclick = closeSheet;
   sh.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { closeSheet(); openCat(b.dataset.c); });
@@ -543,9 +548,9 @@ function startLoop() {
       fruity: { uid: user.uid, info: fruityInfo, start: fruityStart, watchAd: fruityWatchAd, reward: fruityReward, ask },
       npc: { daily, goTask, openMenu: t => openMenu(t), goPlace: k => go(k) },
       cinema: cinemaApi,
-      hoops: { uid: user.uid, name: (user.displayName || "學員").slice(0, 12), db, now: () => Date.now() + clockOff, ask, info: hoopInfo, reward: hoopReward },
+      hoops: { uid: user.uid, name: (user.displayName || "學員").slice(0, 12), db, now: () => Date.now() + clockOff, ask, info: hoopInfo, reward: hoopReward, gate: sportGate },
       music: musicApi,
-      pickle: createPickle({ db, uid: user.uid, name: (user.displayName || "學員").slice(0, 12), note, reward: pickleReward }) });
+      pickle: createPickle({ db, uid: user.uid, name: (user.displayName || "學員").slice(0, 12), note, reward: pickleReward, gate: sportGate }) });
     spawnAt = "";
     } else {
       stopPresence();
@@ -786,10 +791,11 @@ async function fruityWatchAd() {
   document.querySelector(`#view-${frCat.type} [data-open="${CSS.escape(l.id)}"]`)?.click();
   return true;
 }
-// 由 app.js 在課程「播放到結束」時呼叫（不論之前有沒有學完過）：水果遊戲庭廣告、釣魚廣告都在這裡處理
+// 由 app.js 在課程「播放到結束」時呼叫（不論之前有沒有學完過）：水果遊戲庭廣告、釣魚廣告、投籃機／匹克球廣告都在這裡處理
 export function onLessonEnd(id) {
   if (!state || !id) return;
   fishAdEnd(id);
+  sportAdEnd(id);
   if (!frCat || !frLessons.some(l => l.id === id)) return;
   ensureDay(); const d = state.day; d.fyAdIds = d.fyAdIds || [];
   if (d.fyAdIds.includes(id)) return;
@@ -805,8 +811,10 @@ function fruityReward(score, won) {
 }
 /* ═════════ 投籃機：單人總分 ÷ 2 ＝ coin；PK 勝 HP_PK_COIN、平手各一半；每天合計上限 HP_DAY_CAP ═════════ */
 function hoopInfo() {
-  if (!state) return { cap: HP_DAY_CAP, left: 0, pkCoin: HP_PK_COIN };
-  ensureDay(); return { cap: HP_DAY_CAP, left: Math.max(0, HP_DAY_CAP - (state.day.hpCoins | 0)), pkCoin: HP_PK_COIN };
+  if (!state) return { cap: HP_DAY_CAP, left: 0, pkCoin: HP_PK_COIN, solo: 0, pk: 0, adOn: false };
+  ensureDay();
+  return { cap: HP_DAY_CAP, left: Math.max(0, HP_DAY_CAP - (state.day.hpCoins | 0)), pkCoin: HP_PK_COIN,
+    solo: sportLeft("hoopSolo"), pk: sportLeft("hoopPk"), adOn: !!spCat && sportAdsLeft() > 0 && !state.day.dqAll };
 }
 function hoopReward(kind, total, id) {
   if (!state) return 0; ensureDay(); const d = state.day;
@@ -821,6 +829,60 @@ function hoopReward(kind, total, id) {
   award(n, kind === "solo" ? "投籃機挑戰" : kind === "pk" ? "投籃機 PK 獲勝" : "投籃機 PK 平手");
   return n;
 }
+
+/* ═════════ 投籃機／匹克球：每種模式玩 3 次要看一次指定廣告（指定分類的課程，學完才算）═════════
+   ・4 種模式各自計數：hoopSolo、hoopPk、pickNpc、pickPk。
+   ・看完廣告：只重置「正在要求看廣告的那個模式」；同一個課程一天只能用一次。
+   ・指定分類沒設定、或今天的課程都用完 → 不限制。完成每日學習任務 → 今天不限制。 */
+async function loadSportAds() {
+  spCat = cats.find(c => c.sportAds) || null; spLessons = [];
+  if (!spCat || !user || !allowed(spCat)) return;
+  try {
+    const ls = await getDocs(query(collection(db, "lessons"), where("categoryId", "==", spCat.id)));
+    spLessons = ls.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => sortKey(a) - sortKey(b));
+  } catch (e) { console.warn("讀取投籃機／匹克球廣告失敗", e.code || e.message); }
+}
+function sportAdsLeft() {
+  if (!state || !spCat) return 0;
+  if (!allowed(spCat)) return 1;                       // 還沒取得進入權限：要先申請才能看廣告
+  ensureDay(); const used = state.day.spAdIds || [];
+  return spLessons.filter(l => !used.includes(l.id)).length;
+}
+const sportUsed = m => { if (!state) return 0; ensureDay(); return (state.day.spCnt || {})[m] | 0; };
+function sportBlocked(m) {
+  if (!state) return false; ensureDay();
+  if (state.day.dqAll) return false;
+  return sportUsed(m) >= SP_FREE && sportAdsLeft() > 0;
+}
+function sportLeft(m) {
+  if (!state) return 0; ensureDay();
+  if (state.day.dqAll) return 999;
+  if (sportBlocked(m)) return 0;
+  return sportUsed(m) < SP_FREE ? SP_FREE - sportUsed(m) : 999;
+}
+function sportUse(m) {
+  if (!state) return; ensureDay();
+  state.day.spCnt = state.day.spCnt || {}; state.day.spCnt[m] = (state.day.spCnt[m] | 0) + 1; dirty = true; schedule();
+}
+async function sportAd(m) {
+  if (!spCat || !state || !sportBlocked(m)) return;
+  if (!allowed(spCat)) { openCat(spCat.id); return; }   // 需審核的分類：沿用申請流程
+  const used = state.day.spAdIds || [], l = spLessons.find(x => !used.includes(x.id)); if (!l) return;
+  if (!await ask(`「${SP_MODES[m] || "這個遊戲"}」已經玩滿 ${SP_FREE} 次，要看一次廣告才能再玩。\n看廣告＝完整學習《${l.title}》，學完（播放到結束）就能再玩 ${SP_FREE} 次。\n現在開始？`)) return;
+  spPend = m;
+  openCat(spCat.id);
+  document.querySelector(`#view-${spCat.type} [data-open="${CSS.escape(l.id)}"]`)?.click();
+}
+function sportAdEnd(id) {
+  if (!state || !spCat || !spLessons.some(l => l.id === id)) return;
+  ensureDay(); const d = state.day; d.spAdIds = d.spAdIds || [];
+  if (d.spAdIds.includes(id)) return;
+  const m = spPend && sportBlocked(spPend) ? spPend : Object.keys(SP_MODES).find(sportBlocked);
+  if (!m) return;
+  d.spAdIds.push(id); d.spCnt = d.spCnt || {}; d.spCnt[m] = 0; spPend = ""; dirty = true; schedule();
+  toast(`📺 廣告看完了！「${SP_MODES[m]}」可以再玩 ${SP_FREE} 次`);
+}
+const sportGate = { blocked: sportBlocked, use: sportUse, left: sportLeft, ad: sportAd };
 
 function paintStyle() {
   const wingOk = fqVisible() || state.owned.includes("wing_glow");   // 不在跟進網站名單、也沒有翅膀 → 不顯示「翅膀」分頁
@@ -934,7 +996,8 @@ function paintTasks() {
     ${row((d.fyPlays | 0) > 0, "水果合成遊戲庭", `住宅區的遊戲庭，每天免費 ${FR_FREE} 次，合成大西瓜獲勝可得 coin（今天已玩 ${d.fyPlays | 0} 次）`)}
     ${row(false, "皇家電影院", "住宅區的電影院，依管理員安排的場次，坐到座位上時間一到就自動播放")}
     ${row(false, "貪吃蛇競技場", "住宅區最東邊的蛇形場館，10 蛇混戰，最後活下來的一隻得 80 coin（每天最多 300）")}
-    ${row((d.hpCoins | 0) > 0, "投籃機", `住宅區馬路邊的兩台投籃機：單人每關 45 秒、要 45 分才過關，總分 ÷ 2 ＝ coin；也能找學員 PK，三關玩完總分高者得 ${HP_PK_COIN} coin（今天已賺 ${d.hpCoins | 0}/${HP_DAY_CAP}）`)}
+    ${row((d.hpCoins | 0) > 0, "投籃機", `住宅區馬路邊的兩台投籃機：單人每關 45 秒、要 45 分才過關，總分 ÷ 2 ＝ coin；也能找學員 PK，三關玩完總分高者得 ${HP_PK_COIN} coin（今天已賺 ${d.hpCoins | 0}/${HP_DAY_CAP}）。單人、PK 各玩 ${SP_FREE} 次後要看一次廣告才能再玩`)}
+    ${row(false, "匹克球", `球場的 NPC 對打與學員 PK，各玩 ${SP_FREE} 次後要看一次廣告才能再玩（完成每日學習任務、或指定廣告都看完就不限制）`)}
     ${row(false, "場館音樂", "住宅區每個場館都有背景音樂（管理員在後台指定、自動循環播放）；畫面左下角的 🔊 可以開關，瀏覽器擋住自動播放時點一下即可")}
   </div>
   <p class="eyebrow" style="margin:18px 0 6px">房子升級一覽（每晉升一個獎銜升一級）</p><div class="g-ladder">${SCENES.map((s, i) => `<div class="g-rung${i === cur ? " now" : i < cur ? " past" : ""}"><span>${i <= cur ? "★" : "☆"}</span><div><b>${esc(s.name)}</b><small style="display:block;margin:3px 0 0">${esc(s.perks)}</small></div><small>${i ? "需「" + esc(RANKS[i]) + "」" : "初始"}</small></div>`).join("")}</div>
@@ -976,10 +1039,11 @@ export async function renderAdmin() {
       <p class="eyebrow" style="margin:16px 0 6px">已安排的場次（共 ${shows.length} 場）</p>
       ${shows.map(s => `<div class="admin-item"><div><b>${esc(s.title)}</b><small>${esc(whenMs(s.start))}${s.dur > 0 ? `・${s.dur} 分鐘` : ""}｜${showState(s)}</small><small style="word-break:break-all">${esc(String(s.src).replace(/^yt:/, "YouTube："))}</small></div><div class="admin-actions"><button class="mini-btn danger" data-cndel="${esc(s.id)}">刪除</button></div></div>`).join("") || "<div class='empty-state'>目前沒有場次。</div>"}</div>
     <div class="panel"><h3>每日學習任務池</h3><p class="form-hint">勾選要放進「每日任務」的學習單元。系統每天自動輪流挑 ${DAILY_N} 個給每位學員，已 100% 完成的單元不會再給；學員要學完單元並在該單元寫下超過 ${NOTE_MIN} 字筆記才算完成，全部完成後當天各項遊戲無限玩。勾選後立即儲存。（每天出幾個：改 game.js 最上方的 DAILY_N）</p>${cats.map(c => { const ls = allLessons.filter(l => l.categoryId === c.id); return `<p class="eyebrow" style="margin:14px 0 4px">${esc(c.name)}　<span style="color:#98a1af">${ls.filter(l => l.dailyTask).length}/${ls.length}</span></p>` + (ls.map(l => `<label class="check-row" style="padding:7px 0;font-size:13px"><input type="checkbox" data-dq="${esc(l.id)}" data-cat="${esc(c.id)}" ${l.dailyTask ? "checked" : ""}> ${esc(l.title)}</label>`).join("") || "<div class='empty-state'>此分類還沒有單元。</div>"); }).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>
-    <div class="panel"><h3>場景配置</h3><p class="form-hint">指定每個學習分類要放在地圖上的哪個位置。選「自動」會依專區分配（營養課程→廚房／溫室／風車，MP3→電腦桌／投影幕／客廳電視）。放不下的分類會出現在前院的「信箱」裡。</p>${cats.map(c => `<div class="member-row"><div><b>${esc(c.name)}</b><small>${c.type === "nutrition" ? "營養課程" : "MP3 聆聽學習"}</small></div><select class="g-rank-sel g-spot-sel" data-spot="${esc(c.id)}"><option value="">自動</option>${SLOTS.map(s => `<option value="${esc(s.key)}" ${c.spot === s.key ? "selected" : ""}>${esc(slotLabel(s))}</option>`).join("")}</select></div>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>
+    <div class="panel"><h3>場景配置</h3><p class="form-hint">指定每個學習分類要放在地圖上的哪個位置。選「自動」會依專區分配（視頻課程→廚房／溫室／風車，MP3→電腦桌／投影幕／客廳電視）。放不下的分類會出現在前院的「信箱」裡。</p>${cats.map(c => `<div class="member-row"><div><b>${esc(c.name)}</b><small>${c.type === "nutrition" ? "視頻課程" : "MP3 聆聽學習"}</small></div><select class="g-rank-sel g-spot-sel" data-spot="${esc(c.id)}"><option value="">自動</option>${SLOTS.map(s => `<option value="${esc(s.key)}" ${c.spot === s.key ? "selected" : ""}>${esc(slotLabel(s))}</option>`).join("")}</select></div>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>
     <div class="panel"><h3>房子裝潢廣告分類</h3><p class="form-hint">學員「看廣告」升級房子外觀時，要學的就是這個分類裡的檔案（每人每個檔案只能用一次、學過的不會再出現）。建議選「開放」分類，避免學員要先申請；選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="adCatSel"><option value="">（未設定）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.decoAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="panel"><h3>水果遊戲庭廣告分類</h3><p class="form-hint">學員每天玩完 3 次免費機會後，要完整學完這個分類裡的一個課程（看廣告）才能再玩一次；同一個課程一天只算一次。建議選「開放」分類。選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="frCatSel"><option value="">（未設定）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.fruityAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="panel"><h3>湖畔釣魚廣告分類</h3><p class="form-hint">學員在湖畔每釣 ${FISH_ADN} 條魚，要完整學完這個分類裡的一個課程（看廣告）才能繼續釣；同一個課程一天只能用一次。今天這個分類裡的課程都用完了（或這裡沒設定、分類裡沒有課程）就不再限制。建議選「開放」分類。選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="fsCatSel"><option value="">（未設定：不限制）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.fishAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+    <div class="panel"><h3>投籃機／匹克球廣告分類</h3><p class="form-hint">投籃機（單人、PK）與匹克球（NPC 對打、PK）這四種模式，每種玩滿 ${SP_FREE} 次後，要完整學完這個分類裡的一個課程（看廣告）才能再玩 ${SP_FREE} 次；同一個課程一天只能用一次。今天的課程都用完（或這裡沒設定）就不再限制。建議選「開放」分類。選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="spCatSel"><option value="">（未設定：不限制）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.sportAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="panel"><div class="panel-heading"><h3>兌換紀錄</h3><span class="new-badge">共 ${reqs.length} 筆</span></div><p class="form-hint">學員兌換後系統已自動扣除 coin 並標記為已兌換，這裡僅供你依紀錄實際寄送／提供獎勵。若需取消，可按「退回並退 coin」。</p>${recent.map(r => `<div class="member-row"><div><b>${esc(r.name || "學員")}　→　${esc(r.title)}</b><small>${esc(r.email || "")} · ${r.cost} coin · ${esc(when(r.requestedAt))}</small></div><div class="admin-actions"><span class="status-pill ${r.status === "fulfilled" ? "done" : ""}">${STATUS[r.status] || r.status}</span>${r.status === "fulfilled" ? `<button class="mini-btn danger" data-rej="${esc(r.id)}">退回並退 coin</button>` : ""}</div></div>`).join("") || "<div class='empty-state'>目前沒有兌換紀錄。</div>"}</div>
     <div class="admin-columns"><div class="panel"><h3>新增獎勵</h3><form id="rwForm" class="form-stack"><label>獎勵名稱<input id="rwTitle" required placeholder="例如：精美筆記本"></label><label>說明<input id="rwDesc" placeholder="選填"></label><label>所需 coin<input id="rwCost" type="number" min="0" required value="500"></label><label>需達成獎銜<select id="rwRank">${rankOpts(0)}</select></label><button class="btn btn-primary">新增獎勵</button></form></div>
     <div class="panel"><h3>獎勵清單</h3>${rws.map(r => `<div class="admin-item"><div><b>${esc(r.title)}</b><small>${r.cost} coin${r.rankRequired ? "｜需「" + esc(RANKS[r.rankRequired]) + "」" : ""}｜${r.active === false ? "已下架" : "上架中"}</small></div><div class="admin-actions"><button class="mini-btn" data-rwtoggle="${esc(r.id)}" data-on="${r.active === false ? 1 : 0}">${r.active === false ? "上架" : "下架"}</button><button class="mini-btn danger" data-rwdel="${esc(r.id)}">刪除</button></div></div>`).join("") || "<div class='empty-state'>尚未建立獎勵。</div>"}</div></div>
@@ -1053,6 +1117,11 @@ export async function renderAdmin() {
       cats.forEach(c => { if (!!c.fishAds !== (c.id === v)) batch.update(doc(db, "categories", c.id), { fishAds: c.id === v }); });
       await batch.commit(); cats.forEach(c => { c.fishAds = c.id === v; }); await loadFishAds();
     }, "已更新釣魚廣告分類");
+    box.querySelector("#spCatSel").onchange = e => run(async () => {
+      const v = e.target.value, batch = writeBatch(db);
+      cats.forEach(c => { if (!!c.sportAds !== (c.id === v)) batch.update(doc(db, "categories", c.id), { sportAds: c.id === v }); });
+      await batch.commit(); cats.forEach(c => { c.sportAds = c.id === v; }); await loadSportAds();
+    }, "已更新投籃機／匹克球廣告分類");
     box.querySelectorAll("[data-rej]").forEach(b => b.onclick = async () => {
       const r = reqs.find(x => x.id === b.dataset.rej); if (!r || r.status !== "fulfilled" || !confirm(`退回「${r.title}」並退還 ${r.cost} coin 給 ${r.name || r.email}？`)) return;
       await run(async () => {
