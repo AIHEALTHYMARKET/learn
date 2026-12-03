@@ -60,7 +60,7 @@ service cloud.firestore {
     // 學員自己寫入遊戲存檔時：欄位限定、coin 不可為負、已領的晉升獎勵不能超過管理員設定的獎銜
     // quest：每日任務進度（map）；fq：跟進網站任務進度（map），例如 { d:"2026-12-01", done:{ over:true, fu:true, opp:true } }
     function validGameState(uid) {
-      return request.resource.data.keys().hasOnly(["coins", "totalEarned", "streak", "lastLogin", "rankClaimed", "owned", "equipped", "lessonAwarded", "noteAwarded", "day", "updatedAt", "water", "waterAt", "garden", "deco", "decoUsed", "quest", "fq"])
+      return request.resource.data.keys().hasOnly(["coins", "totalEarned", "streak", "lastLogin", "rankClaimed", "owned", "equipped", "lessonAwarded", "noteAwarded", "day", "updatedAt", "water", "waterAt", "garden", "deco", "decoUsed", "quest", "fq", "fishCnt"])
         && request.resource.data.coins is number
         && request.resource.data.coins >= 0
         && request.resource.data.get('rankClaimed', 0) <= rankOf(uid)
@@ -78,7 +78,8 @@ service cloud.firestore {
         // 每日進度、每日任務紀錄、跟進任務紀錄必須是 map
         && request.resource.data.get('day', {}) is map
         && request.resource.data.get('quest', {}) is map
-        && request.resource.data.get('fq', {}) is map;
+       && request.resource.data.get('fishCnt', 0) is number
+       && request.resource.data.get('fq', {}) is map;
     }
 
     // ───────── 會員資料 ─────────
