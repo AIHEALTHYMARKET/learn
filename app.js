@@ -313,8 +313,10 @@ function openCategory(id) {
    - 拖動進度條（位置突然大幅跳動）→ 那一跳不算
    - 倍速播放 → 媒體位置照樣前進，所以照常計入
    - 看過的區間合併成 [起,迄] 清單，存成字串 "0.0-120.5,300.0-410.2" 寫進 progress 文件的 watched 欄位
-   - 完成 ＝ 已看過的總秒數 ≥ 總長度 − COMPLETE_TOLERANCE_SEC */
-let cov = null; // { id, dur, ranges:[[a,b],...], lastPos, lastAt, dirty }
+   - 完成 ＝ 已看過的總秒數 ≥ 總長度 − COMPLETE_TOLERANCE_SEC
+   - sess ＝「這一次開啟視窗」實際連續看過的區間（不存雲端）：廣告（水果遊戲庭、釣魚）用它判斷有沒有真的看完，
+     這樣重看已完成的課程也能算廣告看完。 */
+let cov = null; // { id, dur, ranges:[[a,b],...], sess:[[a,b],...], lastPos, lastAt, dirty }
 function parseRanges(s) {
   if (typeof s !== "string" || !s) return [];
   const out = [];
@@ -337,7 +339,7 @@ const serializeRanges = ranges => ranges.map(r => r[0].toFixed(1) + "-" + r[1].t
 const coveredSec = ranges => ranges.reduce((s, r) => s + (r[1] - r[0]), 0);
 function startCoverage(lesson) {
   const p = progressFor(lesson.id);
-  cov = { id: lesson.id, dur: Number(p.dur) > 0 ? Number(p.dur) : 0, ranges: parseRanges(p.watched), lastPos: null, lastAt: 0, dirty: false };
+  cov = { id: lesson.id, dur: Number(p.dur) > 0 ? Number(p.dur) : 0, ranges: parseRanges(p.watched), sess: [], lastPos: null, lastAt: 0, dirty: false };
 }
 // 第一個沒看過的位置（秒）。找不到就回傳 null
 function firstGap() {
@@ -372,6 +374,7 @@ function trackTick() {
     // 超過就是拖動進度條（或跳段），這一跳不算。
     if (delta > 0 && delta <= elapsed * mediaRate() * 1.5 + 1) {
       cov.ranges = mergeRanges([...cov.ranges, [cov.lastPos, pos]]);
+      cov.sess = mergeRanges([...cov.sess, [cov.lastPos, pos]]);
       cov.dirty = true;
     }
   }
@@ -381,7 +384,9 @@ function trackTick() {
 function endCoverage() {
   if (!cov || !cov.dur) return;
   if (cov.lastPos !== null && cov.dur - cov.lastPos <= 3 && cov.dur - cov.lastPos > 0) {
-    cov.ranges = mergeRanges([...cov.ranges, [cov.lastPos, cov.dur]]); cov.dirty = true;
+    cov.ranges = mergeRanges([...cov.ranges, [cov.lastPos, cov.dur]]);
+    cov.sess = mergeRanges([...cov.sess, [cov.lastPos, cov.dur]]);
+    cov.dirty = true;
   }
   cov.lastPos = null;
 }
@@ -391,6 +396,10 @@ function notifyIncomplete(id) {
   const missing = Math.max(0, Math.ceil((1 - coveredSec(cov.ranges) / cov.dur) * 100));
   const g = firstGap();
   toast(`還有約 ${missing}% 沒有完整看完${g !== null ? `（最早漏在 ${fmtTime(g)}）` : ""}，補看後才會算完成`);
+}
+// 這一次開啟視窗，真的連續看完整個檔案（重看已完成的課程也算）→ 通知遊戲（廣告：水果遊戲庭、釣魚用）
+function notifyEnd(id) {
+  if (cov && cov.id === id && cov.dur && coveredSec(cov.sess || []) >= cov.dur - COMPLETE_TOLERANCE_SEC) game.onLessonEnd(id);
 }
 
 /* ───────────── 學習內容視窗（MP3／YouTube） ───────────── */
@@ -498,6 +507,7 @@ function setupAudio(p) {
     endCoverage();
     snapshotProgress(true);       // 看滿才會在這裡變成「已完成」
     notifyIncomplete(id);         // 沒看滿就提示漏了哪裡
+    notifyEnd(id);                // 這次真的連續看完 → 通知遊戲（廣告）
   });
   // Drive 檔案播放失敗時：依序換備援網址 → 仍失敗就改用 Drive 內建播放器（可聽，但無法記錄進度）
   // Dropbox 連結沒有備援網址，失敗時直接顯示錯誤說明
@@ -585,6 +595,7 @@ function setupYoutube(l, p) {
               stopTicker(); endCoverage();
               snapshotProgress(true);       // 看滿才會在這裡變成「已完成」
               notifyIncomplete(l.id);       // 沒看滿就提示漏了哪裡
+              notifyEnd(l.id);              // 這次真的連續看完 → 通知遊戲（廣告）
               setShield("ended"); playBtn.textContent = "↻";
             }
             else if (cov) cov.lastPos = null; // 緩衝、載入中等狀態：中斷連續計算

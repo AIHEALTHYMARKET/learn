@@ -9,6 +9,7 @@
    ・停車開車：每位住戶的車庫車輛會停在自家門前的路邊。走到自己的車旁按「上車開走」，就能開著車在整個住宅區跑；
      按「下車」把車停在原地（離家近就自動回到車位）。其他在線玩家也看得到你開車、停車。
    ・風景湖：廣場西邊有一座湖，湖上有一座可以走上去的小木橋，湖邊與橋上都有釣魚點。
+     釣魚：每釣 10 條魚要看一次廣告才能繼續（由 game.js 的 fishBlocked／fishAd 控制）；釣到寶箱時飛起來的是寶箱模型。
    ・匹克球場（court.js＋pickle.js）、水果合成遊戲庭（fruity.js）、社區任務官 NPC（npc.js）、皇家電影院（cinema.js）、
      貪吃蛇競技場（snake.js）、公共會議室視訊（meeting.js）、投籃機（hoops.js）、場館音樂（music.js）。
    ・場館室內模式：走進公共會議室、電影院、水果遊戲庭、匹克球場時，整個畫面切成該場館的室內。
@@ -133,6 +134,13 @@ const freeRod = g => g.traverse(x => { x.geometry?.dispose?.(); x.material?.disp
 // 小魚（頭朝 +x）
 function fishMesh(col) {
   const b = new Bld(); b.ell(col, 3.6, 1.7, 1.1, 0, 0, 0); b.cone(shade(col, 0.8), 1.7, 3, -4.6, -1.5, 0, 0, 0, -Math.PI / 2); b.ball("#ffffff", 0.55, 2, 0.4, 0.9); b.ball("#222222", 0.28, 2.2, 0.4, 1.05);
+  return b.mesh(MAT, false);
+}
+// 寶箱（釣到寶箱時飛起來的模型）
+function chestMesh() {
+  const b = new Bld();
+  b.box("#8a5a2a", 6, 3.4, 4, 0, 0, 0); b.box("#c9965a", 6.4, 1.6, 4.4, 0, 3.4, 0);
+  b.box("#ffd24a", 1.2, 2.4, 4.6, 0, 2.4, 0); b.ball("#ffd24a", 0.7, 0, 3.6, 2.4);
   return b.mesh(MAT, false);
 }
 
@@ -720,10 +728,12 @@ export function createTown(o) {
     yaw = Math.atan2(b.wx - pos.x, b.wy - pos.y); path = []; sitting = null; pendingSit = null; prompt(); report();
   }
   function stopFish() { fs = null; prompt(); report(); }
+  // 拉竿：釣到魚（或寶箱）後，若已釣滿 10 條且還有指定廣告，就收竿並跳出看廣告的提示（由 game.js 控制）
   function reel() {
     if (!fs || fs.phase !== "bite") return;
     const f = o.catchFish();
-    if (f) { const m = fishMesh(f.col); m.scale.setScalar(1.3); scene.add(m); fx.push({ m, t0: performance.now(), a: [fs.spot.wx, fs.spot.wy] }); }
+    if (f) { const m = f.chest ? chestMesh() : fishMesh(f.col); m.scale.setScalar(1.3); scene.add(m); fx.push({ m, t0: performance.now(), a: [fs.spot.wx, fs.spot.wy] }); }
+    if (o.fishBlocked && o.fishBlocked()) { stopFish(); if (o.fishAd) o.fishAd(); return; }
     fs.phase = "wait"; fs.biteAt = performance.now() + 2000 + Math.random() * 4500; prompt();
   }
   function plotInfo(b) {
@@ -773,6 +783,8 @@ export function createTown(o) {
       if (fs && fs.spot === b) return fs.phase === "bite"
         ? { name: "🐟 魚上鉤了！快拉竿！", acts: [{ label: "拉竿！", fn: reel }, { label: "收竿", fn: stopFish }] }
         : { name: "🎣 釣魚中・等待魚上鉤…", acts: [{ label: "收竿", fn: stopFish }] };
+      // 已釣滿 10 條且還有指定廣告：要先看廣告才能再拋竿
+      if (o.fishBlocked && o.fishBlocked()) return { name: "🎣 釣滿 10 條了・看廣告才能繼續", acts: [{ label: "📺 看廣告繼續釣魚", fn: () => o.fishAd() }] };
       return { name: b.name, acts: [{ label: "🎣 拋竿", fn: () => castAt(b) }] };
     }
     if (b.stall) { const cnt = o.fishCount(), val = o.fishValue(); return { name: `🐟 魚販・魚簍 ${cnt} 條（約 ${val} coin）`, acts: [{ label: cnt ? `全部賣出 +${val}` : "魚簍是空的", fn: () => o.sellFish() }, { label: "魚簍", fn: () => o.openFish() }] }; }

@@ -60,6 +60,8 @@ const DECOS = ["花箱", "遮陽棚", "串燈", "花拱門", "圓圓樹籬", "�
 const DAILY_N = 2, NOTE_MIN = 50, DAILY_GOAL = 100;
 // 投籃機：每天最多賺幾 coin（單人＋PK 合計）、PK 獲勝獎勵（平手各拿一半）
 const HP_DAY_CAP = 300, HP_PK_COIN = 60;
+// 湖畔釣魚：每釣幾條魚要看一次廣告、寶箱機率（1/CHEST_ODDS，不顯示給學員）、寶箱 coin 範圍
+const FISH_ADN = 10, CHEST_ODDS = 21, CHEST_MIN = 300, CHEST_MAX = 1000;
 
 /* ═════════ 裝扮資料（Q 版貓咪：品種＝外型與花紋，毛色＝顏色）═════════ */
 const S = (id, name, color, price, minRank = 0) => ({ id, slot: "skin", name, color, price, minRank });   // 毛色（沿用舊的 skin_ 編號，舊購買紀錄不會丟）
@@ -94,6 +96,7 @@ let db, toast, esc, run;
 let user = null, admin = false, state = null, rank = 0, rewards = [], myReqs = [];
 let adCat = null, adLessons = [], doneMap = {};   // 裝潢廣告：指定分類、其課程、我已學完的課程
 let frCat = null, frLessons = [];   // 水果遊戲庭：指定廣告分類與其課程
+let fsCat = null, fsLessons = [];   // 湖畔釣魚：指定廣告分類與其課程
 let dqPool = [], progDone = {}, noteLen = {}, dqLoaded = false;   // 每日任務：任務池（我讀得到的）、我已學完的單元、各單元筆記字數
 let cinShows = [], cinSig = "", clockOff = 0;   // 皇家電影院：場次（內容沒變就不換陣列）、與伺服器時間的差（毫秒）
 let musicTracks = [], musicSig = "";   // 場館音樂：所有場館的曲目（內容沒變就不換陣列）
@@ -112,11 +115,11 @@ const defaults = () => ({
   owned: ITEMS.filter(i => i.price === 0 && !i.minRank).map(i => i.id).concat(CARS.filter(c => c.price === 0 && !c.minRank).map(c => c.id)),
   equipped: { breed: "breed_tabby", skin: "skin_1", hair: "hair_sb", outfit: "outfit_tee", accessory: "", wings: "", cars: ["car_bike"] },
   lessonAwarded: {}, noteAwarded: {}, day: { d: "", lessons: 0, notes: 0, listenCoins: 0 },
-  water: WATER_MAX, waterAt: 0, garden: {}, deco: 0, decoUsed: {}
+  water: WATER_MAX, waterAt: 0, garden: {}, deco: 0, decoUsed: {}, fishCnt: 0
 });
 export function init(o) { ({ db, toast, esc, run } = o); }
 export function reset() { stopPresence(); resMap.clear(); onMap.clear(); zone = "town"; clearInterval(waterT);
-; world?.destroy(); world = null; worldCanvas = null; user = null; admin = false; state = null; rank = 0; rewards = []; myReqs = []; cats = []; access = {}; adCat = null; adLessons = []; doneMap = {}; frCat = null; frLessons = []; dqPool = []; progDone = {}; noteLen = {}; dqLoaded = false; cinShows = []; cinSig = ""; musicTracks = []; musicSig = ""; pend = { coins: 0, earn: 0 }; dirty = false; fqStop(); fqData = null; fqState = "init"; const st = document.querySelector("#view-game .game-stage"); if (st) st.innerHTML = ""; }
+; world?.destroy(); world = null; worldCanvas = null; user = null; admin = false; state = null; rank = 0; rewards = []; myReqs = []; cats = []; access = {}; adCat = null; adLessons = []; doneMap = {}; frCat = null; frLessons = []; fsCat = null; fsLessons = []; dqPool = []; progDone = {}; noteLen = {}; dqLoaded = false; cinShows = []; cinSig = ""; musicTracks = []; musicSig = ""; pend = { coins: 0, earn: 0 }; dirty = false; fqStop(); fqData = null; fqState = "init"; const st = document.querySelector("#view-game .game-stage"); if (st) st.innerHTML = ""; }
 const ensureDay = () => { if (state.day?.d !== today()) { state.day = { d: today(), lessons: 0, notes: 0, listenCoins: 0 }; dirty = true; } };
 
 // 遊戲畫面內的提示訊息（不在遊戲畫面時，退回使用全站提示）
@@ -162,7 +165,8 @@ export async function load(u, isAdm) {
   state = {
     ...d, ...sv, equipped: { ...d.equipped, ...(sv.equipped || {}) }, owned: [...new Set([...d.owned, ...(sv.owned || [])])],
     lessonAwarded: sv.lessonAwarded || {}, noteAwarded: sv.noteAwarded || {}, day: sv.day || d.day,
-    garden, deco: Math.max(0, Math.min(DECO_MAX, sv.deco | 0)), decoUsed: sv.decoUsed || {}, water: typeof sv.water === "number" ? sv.water : WATER_MAX, waterAt: typeof sv.waterAt === "number" ? sv.waterAt : Date.now()
+    garden, deco: Math.max(0, Math.min(DECO_MAX, sv.deco | 0)), decoUsed: sv.decoUsed || {}, water: typeof sv.water === "number" ? sv.water : WATER_MAX, waterAt: typeof sv.waterAt === "number" ? sv.waterAt : Date.now(),
+    fishCnt: Math.max(0, sv.fishCnt | 0)
   };
   state.equipped.cars = Array.isArray(state.equipped.cars) ? state.equipped.cars.filter(id => CAR_BY[id]) : ["car_bike"];
   rank = Math.max(0, Math.min(RANKS.length - 1, (r?.exists() ? r.data().rank : 0) | 0));
@@ -172,6 +176,7 @@ export async function load(u, isAdm) {
   access = {}; ac?.forEach(x => { const v = x.data(); if (v.categoryId) access[v.categoryId] = v.status; });
   await loadAds();
   await loadFruityAds();
+  await loadFishAds();
   await loadDaily();
   await loadFollow();
   syncClock(); await loadCinema(); await loadMusic();
@@ -534,7 +539,7 @@ function startLoop() {
           fishLoad(); selfHouse(); startPresence();
     world = createTown({ ...base, db, admin, scenes: SCENES, uid: user.uid, myName: user.displayName || "我", houses: houseList, houseVer: () => houseVer + ":" + sceneOf(rank) + ":" + (state.deco | 0) + ":" + parkedIds().join(","), others: othersNow, report, spawn: spawnAt,
       garden: gardenSnapshot, plant: openSheet, waterPlot, harvest, openGarage, openHome, openMenu: t => openMenu(t),
-      note, catchFish, fishCount: () => basket.length, fishValue, sellFish, openFish, award,
+      note, catchFish, fishCount: () => basket.length, fishValue, sellFish, openFish, award, fishBlocked, fishAd,
       fruity: { uid: user.uid, info: fruityInfo, start: fruityStart, watchAd: fruityWatchAd, reward: fruityReward, ask },
       npc: { daily, goTask, openMenu: t => openMenu(t), goPlace: k => go(k) },
       cinema: cinemaApi,
@@ -552,22 +557,70 @@ function startLoop() {
   clearInterval(waterT); waterT = setInterval(paintWater, 1000); paintWater();
   world.refresh(); world.start();
 }
-/* ═════════ 釣魚：魚簍（存在本機瀏覽器，賣出時才領 coin）═════════ */
+/* ═════════ 釣魚：魚簍（存在本機瀏覽器，賣出時才領 coin）═════════
+   ・每釣 FISH_ADN（10）條魚，必須看一個「指定廣告」（後台指定的分類裡的課程，學完才算）才能繼續釣。
+   ・同一個廣告課程一天只能用一次；指定分類裡的廣告今天都用完（或沒有設定／沒有課程）→ 不再限制，可以一直釣。
+   ・每次釣到東西有 1/CHEST_ODDS 的機率是寶箱（不顯示機率給學員），開出 CHEST_MIN～CHEST_MAX coin；寶箱不算在 10 條魚裡。 */
 const FISH = [{ name: "小鯽魚", col: "#ff8a5c", value: 3, w: 45 }, { name: "金鱸魚", col: "#e0a84a", value: 6, w: 28 }, { name: "藍鰭魚", col: "#6fa8a0", value: 10, w: 16 }, { name: "彩虹鱒", col: "#e58aa8", value: 16, w: 8 }, { name: "黃金鯉", col: "#ffd24a", value: 40, w: 3 }];
 let basket = [];
 const fishKey = () => "unfinished.fish." + (user?.uid || "");
 const fishLoad = () => { try { const a = JSON.parse(localStorage.getItem(fishKey()) || "[]"); basket = Array.isArray(a) ? a.filter(f => f && typeof f.value === "number").slice(0, 500) : []; } catch (_) { basket = []; } };
 const fishSave = () => { try { localStorage.setItem(fishKey(), JSON.stringify(basket)); } catch (_) { /* 忽略 */ } };
 const fishValue = () => basket.reduce((a, f) => a + f.value, 0);
+// 今天還能用的釣魚廣告數（分類還沒取得進入權限時算 1：要先申請進入才能看廣告）
+function fishAdsLeft() {
+  if (!state || !fsCat) return 0;
+  if (!allowed(fsCat)) return 1;
+  ensureDay(); const used = state.day.fsAdIds || [];
+  return fsLessons.filter(l => !used.includes(l.id)).length;
+}
+// 目前是否被擋住：已釣滿 FISH_ADN 條、而且還有廣告可以看
+const fishBlocked = () => !!state && (state.fishCnt | 0) >= FISH_ADN && fishAdsLeft() > 0;
+async function loadFishAds() {
+  fsCat = cats.find(c => c.fishAds) || null; fsLessons = [];
+  if (!fsCat || !user || !allowed(fsCat)) return;
+  try {
+    const ls = await getDocs(query(collection(db, "lessons"), where("categoryId", "==", fsCat.id)));
+    fsLessons = ls.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => sortKey(a) - sortKey(b));
+  } catch (e) { console.warn("讀取釣魚廣告失敗", e.code || e.message); }
+}
+// 看廣告：完整學習指定分類裡一個今天還沒用過的課程
+async function fishAd() {
+  if (!fishBlocked()) return;
+  if (!allowed(fsCat)) { openCat(fsCat.id); return; }   // 需審核的分類：沿用申請流程
+  const used = state.day.fsAdIds || [], l = fsLessons.find(x => !used.includes(x.id)); if (!l) return;
+  if (!await ask(`每釣 ${FISH_ADN} 條魚要看一次廣告才能繼續釣魚。\n看廣告＝完整學習《${l.title}》，學完（播放到結束）就能再釣 ${FISH_ADN} 條。\n現在開始？`)) return;
+  openCat(fsCat.id);
+  document.querySelector(`#view-${fsCat.type} [data-open="${CSS.escape(l.id)}"]`)?.click();
+}
+// 廣告看完（由 onLessonEnd 呼叫）：只有在「正被擋住」時才會用掉這個課程並重新計算
+function fishAdEnd(id) {
+  if (!state || !fsCat || !fsLessons.some(l => l.id === id)) return;
+  ensureDay(); const d = state.day; d.fsAdIds = d.fsAdIds || [];
+  if (d.fsAdIds.includes(id) || (state.fishCnt | 0) < FISH_ADN) return;
+  d.fsAdIds.push(id); state.fishCnt = 0; dirty = true; schedule();
+  toast(`📺 廣告看完了！可以再釣 ${FISH_ADN} 條魚`);
+  if (gameOpen() && tab === "fish") paintPanel();
+}
 function catchFish() {
+  if (fishBlocked()) { fishAd(); return null; }
+  // 寶箱：1/CHEST_ODDS（不顯示給學員）
+  if (Math.random() < 1 / CHEST_ODDS) {
+    const n = CHEST_MIN + Math.floor(Math.random() * (CHEST_MAX - CHEST_MIN + 1));
+    award(n, "🎁 釣到寶箱！");
+    return { name: "寶箱", col: "#ffd24a", chest: true, value: n };
+  }
   let r = Math.random() * FISH.reduce((a, f) => a + f.w, 0), f = FISH[0]; for (const x of FISH) { if ((r -= x.w) < 0) { f = x; break; } }
-  basket.push({ name: f.name, col: f.col, value: f.value }); fishSave(); note(`釣到 ${f.name}！魚簍 ${basket.length} 條`); return f;
+  basket.push({ name: f.name, col: f.col, value: f.value }); fishSave();
+  state.fishCnt = (state.fishCnt | 0) + 1; dirty = true; schedule();
+  note(`釣到 ${f.name}！魚簍 ${basket.length} 條`); return f;
 }
 function sellFish() { if (!basket.length) { note("魚簍是空的"); return; } const v = fishValue(), n = basket.length; basket = []; fishSave(); award(v, `賣出 ${n} 條魚`); if (tab === "fish") paintPanel(); }
 const openFish = () => openMenu("fish");
 function paintFish() {
   const by = {}; basket.forEach(f => { (by[f.name] ||= { f, n: 0 }).n++; });
-  $("gBody").innerHTML = `<p class="form-hint">在湖邊或小木橋的釣魚點釣魚，釣到的魚放進魚簍；走到湖邊的魚販攤位，或在這裡按「全部賣出」換 coin。</p>${Object.values(by).map(({ f, n }) => `<div class="member-row"><div><b>${esc(f.name)} × ${n}</b><small>每條 ${f.value} coin</small></div></div>`).join("") || "<div class='empty-state'>魚簍是空的，去湖邊釣魚吧！</div>"}<button class="btn btn-primary" data-sell ${basket.length ? "" : "disabled"} style="margin-top:12px">全部賣出 +${fishValue()} coin</button>`;
+  const lim = fsCat && fishAdsLeft() > 0 ? `<p class="form-hint">每釣 ${FISH_ADN} 條魚要看一次廣告才能繼續（目前 ${Math.min(state.fishCnt | 0, FISH_ADN)}/${FISH_ADN} 條）。</p>` : "";
+  $("gBody").innerHTML = `<p class="form-hint">在湖邊或小木橋的釣魚點釣魚，釣到的魚放進魚簍；走到湖邊的魚販攤位，或在這裡按「全部賣出」換 coin。</p>${lim}${Object.values(by).map(({ f, n }) => `<div class="member-row"><div><b>${esc(f.name)} × ${n}</b><small>每條 ${f.value} coin</small></div></div>`).join("") || "<div class='empty-state'>魚簍是空的，去湖邊釣魚吧！</div>"}<button class="btn btn-primary" data-sell ${basket.length ? "" : "disabled"} style="margin-top:12px">全部賣出 +${fishValue()} coin</button>`;
   $("gBody").querySelector("[data-sell]")?.addEventListener("click", sellFish);
 }
 
@@ -733,9 +786,11 @@ async function fruityWatchAd() {
   document.querySelector(`#view-${frCat.type} [data-open="${CSS.escape(l.id)}"]`)?.click();
   return true;
 }
-// 由 app.js 在課程「播放到結束」時呼叫（不論之前有沒有學完過）
+// 由 app.js 在課程「播放到結束」時呼叫（不論之前有沒有學完過）：水果遊戲庭廣告、釣魚廣告都在這裡處理
 export function onLessonEnd(id) {
-  if (!state || !frCat || !id || !frLessons.some(l => l.id === id)) return;
+  if (!state || !id) return;
+  fishAdEnd(id);
+  if (!frCat || !frLessons.some(l => l.id === id)) return;
   ensureDay(); const d = state.day; d.fyAdIds = d.fyAdIds || [];
   if (d.fyAdIds.includes(id)) return;
   d.fyAdIds.push(id); d.fyAds = (d.fyAds | 0) + 1; dirty = true; schedule();
@@ -874,6 +929,7 @@ function paintTasks() {
     ${row(d.notes > 0, "寫學習筆記", `每個單元首次寫 10 字以上筆記 +5 coin（今天 ${d.notes} 則）`)}
     ${row(d.listenCoins >= 30, "專心收聽", `每播放 60 秒 +1 coin，每天最多 30（今天 ${d.listenCoins}/30）`)}
     ${row(false, "照顧花園", `水桶最多 ${WATER_MAX} 滴、每 3 小時補滿；到花園種花種樹、澆水，成熟後收成賺 coin（水越多的植物賺越多）`)}
+    ${row(false, "湖畔釣魚", `在湖邊釣魚、賣魚賺 coin；每釣 ${FISH_ADN} 條魚要看一次廣告才能繼續釣（指定廣告都用完時不受限制）`)}
     ${row(false, "開車兜風", "走到停車位的車旁按「上車開走」，點地面前往；按「下車」把車停在原地")}
     ${row((d.fyPlays | 0) > 0, "水果合成遊戲庭", `住宅區的遊戲庭，每天免費 ${FR_FREE} 次，合成大西瓜獲勝可得 coin（今天已玩 ${d.fyPlays | 0} 次）`)}
     ${row(false, "皇家電影院", "住宅區的電影院，依管理員安排的場次，坐到座位上時間一到就自動播放")}
@@ -923,6 +979,7 @@ export async function renderAdmin() {
     <div class="panel"><h3>場景配置</h3><p class="form-hint">指定每個學習分類要放在地圖上的哪個位置。選「自動」會依專區分配（營養課程→廚房／溫室／風車，MP3→電腦桌／投影幕／客廳電視）。放不下的分類會出現在前院的「信箱」裡。</p>${cats.map(c => `<div class="member-row"><div><b>${esc(c.name)}</b><small>${c.type === "nutrition" ? "營養課程" : "MP3 聆聽學習"}</small></div><select class="g-rank-sel g-spot-sel" data-spot="${esc(c.id)}"><option value="">自動</option>${SLOTS.map(s => `<option value="${esc(s.key)}" ${c.spot === s.key ? "selected" : ""}>${esc(slotLabel(s))}</option>`).join("")}</select></div>`).join("") || "<div class='empty-state'>尚未建立分類。</div>"}</div>
     <div class="panel"><h3>房子裝潢廣告分類</h3><p class="form-hint">學員「看廣告」升級房子外觀時，要學的就是這個分類裡的檔案（每人每個檔案只能用一次、學過的不會再出現）。建議選「開放」分類，避免學員要先申請；選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="adCatSel"><option value="">（未設定）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.decoAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="panel"><h3>水果遊戲庭廣告分類</h3><p class="form-hint">學員每天玩完 3 次免費機會後，要完整學完這個分類裡的一個課程（看廣告）才能再玩一次；同一個課程一天只算一次。建議選「開放」分類。選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="frCatSel"><option value="">（未設定）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.fruityAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+    <div class="panel"><h3>湖畔釣魚廣告分類</h3><p class="form-hint">學員在湖畔每釣 ${FISH_ADN} 條魚，要完整學完這個分類裡的一個課程（看廣告）才能繼續釣；同一個課程一天只能用一次。今天這個分類裡的課程都用完了（或這裡沒設定、分類裡沒有課程）就不再限制。建議選「開放」分類。選好後立即儲存。</p><select class="g-rank-sel g-spot-sel" id="fsCatSel"><option value="">（未設定：不限制）</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.fishAds ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="panel"><div class="panel-heading"><h3>兌換紀錄</h3><span class="new-badge">共 ${reqs.length} 筆</span></div><p class="form-hint">學員兌換後系統已自動扣除 coin 並標記為已兌換，這裡僅供你依紀錄實際寄送／提供獎勵。若需取消，可按「退回並退 coin」。</p>${recent.map(r => `<div class="member-row"><div><b>${esc(r.name || "學員")}　→　${esc(r.title)}</b><small>${esc(r.email || "")} · ${r.cost} coin · ${esc(when(r.requestedAt))}</small></div><div class="admin-actions"><span class="status-pill ${r.status === "fulfilled" ? "done" : ""}">${STATUS[r.status] || r.status}</span>${r.status === "fulfilled" ? `<button class="mini-btn danger" data-rej="${esc(r.id)}">退回並退 coin</button>` : ""}</div></div>`).join("") || "<div class='empty-state'>目前沒有兌換紀錄。</div>"}</div>
     <div class="admin-columns"><div class="panel"><h3>新增獎勵</h3><form id="rwForm" class="form-stack"><label>獎勵名稱<input id="rwTitle" required placeholder="例如：精美筆記本"></label><label>說明<input id="rwDesc" placeholder="選填"></label><label>所需 coin<input id="rwCost" type="number" min="0" required value="500"></label><label>需達成獎銜<select id="rwRank">${rankOpts(0)}</select></label><button class="btn btn-primary">新增獎勵</button></form></div>
     <div class="panel"><h3>獎勵清單</h3>${rws.map(r => `<div class="admin-item"><div><b>${esc(r.title)}</b><small>${r.cost} coin${r.rankRequired ? "｜需「" + esc(RANKS[r.rankRequired]) + "」" : ""}｜${r.active === false ? "已下架" : "上架中"}</small></div><div class="admin-actions"><button class="mini-btn" data-rwtoggle="${esc(r.id)}" data-on="${r.active === false ? 1 : 0}">${r.active === false ? "上架" : "下架"}</button><button class="mini-btn danger" data-rwdel="${esc(r.id)}">刪除</button></div></div>`).join("") || "<div class='empty-state'>尚未建立獎勵。</div>"}</div></div>
@@ -991,6 +1048,11 @@ export async function renderAdmin() {
       cats.forEach(c => { if (!!c.fruityAds !== (c.id === v)) batch.update(doc(db, "categories", c.id), { fruityAds: c.id === v }); });
       await batch.commit(); cats.forEach(c => { c.fruityAds = c.id === v; }); await loadFruityAds();
     }, "已更新遊戲庭廣告分類");
+    box.querySelector("#fsCatSel").onchange = e => run(async () => {
+      const v = e.target.value, batch = writeBatch(db);
+      cats.forEach(c => { if (!!c.fishAds !== (c.id === v)) batch.update(doc(db, "categories", c.id), { fishAds: c.id === v }); });
+      await batch.commit(); cats.forEach(c => { c.fishAds = c.id === v; }); await loadFishAds();
+    }, "已更新釣魚廣告分類");
     box.querySelectorAll("[data-rej]").forEach(b => b.onclick = async () => {
       const r = reqs.find(x => x.id === b.dataset.rej); if (!r || r.status !== "fulfilled" || !confirm(`退回「${r.title}」並退還 ${r.cost} coin 給 ${r.name || r.email}？`)) return;
       await run(async () => {
