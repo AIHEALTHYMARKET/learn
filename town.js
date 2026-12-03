@@ -1,6 +1,10 @@
 /* ═════════ 住宅區（共用 3D 世界）═════════
    ・中央廣場：環形圓環＋公共會議室。
-   ・一條蜿蜒的曲線街道從廣場延伸出去，住戶沿街兩側交錯排列，街道盡頭是圓形迴轉道。
+   ・【放射狀佈局】圓環的東南西北四個方向各接一條蜿蜒的街道（南路＝原本那條），住戶沿每條街兩側交錯排列，
+     每條街的盡頭是圓形迴轉道。住戶依序輪流分配到四條街（南→東→西→北），所以離廣場的距離不會一直拉長。
+     佈局由 layoutTown() 自動計算：會避開湖、匹克球場、電影院、水果遊戲庭、貪吃蛇、任務官等場館，
+     也不會讓兩戶的庭院互相重疊；某個方向被場館擋住時，那條街就在該處停止，剩下的住戶會繼續分配到其他方向。
+   ・因為北邊的街會往地圖座標的負方向延伸，碰撞格子改用「世界邊界 WX0/WY0」當原點（不再從 0 開始）。
    ・每位學員的「整個庭院」都會顯示（房子、前庭、泳池、花園…），內容與該學員的獎銜、裝潢進度一致。
    ・【合併】自己的家園全部在這裡操作：自家庭院的花圃（種植／澆水／收成，作物依真實進度長大）、
      點房子可「進入房子」（室內：電腦桌、廚房、電視、筆記、書櫃）、開「學習分類／裝潢／車庫」、點自己的車上車開走或開車庫選單。
@@ -12,6 +16,7 @@
      釣魚：每釣 10 條魚要看一次廣告才能繼續（由 game.js 的 fishBlocked／fishAd 控制）；釣到寶箱時飛起來的是寶箱模型。
    ・匹克球場（court.js＋pickle.js）、水果合成遊戲庭（fruity.js）、社區任務官 NPC（npc.js）、皇家電影院（cinema.js）、
      貪吃蛇競技場（snake.js）、公共會議室視訊（meeting.js）、投籃機（hoops.js）、場館音樂（music.js）。
+     （各場館位置完全不變；投籃機仍在「南路」第一戶與第二戶之間的路邊。）
    ・場館室內模式：走進公共會議室、電影院、水果遊戲庭、匹克球場時，整個畫面切成該場館的室內。
    ・靠近的住戶才會建立 3D 模型，走遠會釋放，住戶多也不卡。 */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
@@ -33,7 +38,7 @@ import { createChat } from "./chat.js";
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r1 = v => Math.round(v * 10) / 10;
 /* 版面參數 */
-const TW = 3000;                       // 地圖寬
+const TW = 3000;                       // 地圖最小寬度（住戶多時會自動往外擴）
 const K = 0.45;                        // 每戶庭院相對於「自己的家」的縮放
 const Y0 = 140, Y1 = 760;              // 自己的家地圖中，庭院的北緣／南緣（南緣＝靠街道）
 const ZMAX = (Y1 - Y0) * K;            // 庭院深度
@@ -41,7 +46,6 @@ const LOT_HALF = 320 * K;              // 庭院半寬
 const PITCH = 390;                     // 兩戶沿街的間距
 const ROAD_HW = 32, EDGE = 44;         // 路面半寬、含人行道半寬
 const S_FIRST = 200;                   // 第一戶離廣場的路程
-const SEG_HOUSES = 4;                                   // 兩個圓環之間的住戶數
 const SEG_LEN = S_FIRST + PITCH + LOT_HALF + 170;       // 每一段街道的長度（圓環到圓環）
 const PLAZA = { x: 1180, y: 210 }, PK = 0.8, PC = { x: 541, y: 82 }, RING_IN = 105, RING_OUT = 165;
 const CAT_S = 0.55, SPEED = 60, CS = 8, R_BODY = 4, BEAT = 10000;
@@ -62,10 +66,20 @@ const RIDE = {
   car_jeep: { sx: 4, top: 6.1, k: 0.36 }, car_suv: { sx: 4, top: 6, k: 0.32 }, car_conv: { sx: 3, top: 12.4, k: 0.55 }, car_retro: { sx: 1.2, top: 6, k: 0.3 },
   car_sport: { sx: 0.6, top: 5.4, k: 0.3 }, car_ev: { sx: 2.8, top: 5.6, k: 0.3 }, car_monster: { sx: 6.8, top: 15.5, k: 0.3 }, car_limo: { sx: 3.2, top: 5.7, k: 0.3 }, car_super: { sx: 6.2, top: 5.4, k: 0.3 }
 };
-// 街道的走向：由直線慢慢左右彎曲
-const heading = s => Math.PI / 2 + 0.38 * Math.sin(s / 380);
+
+/* ───────── 街區佈局：圓環四個方向各一條蜿蜒的街道 ─────────
+   base＝街道離開圓環的方向（0＝東、π/2＝南、π＝西、-π/2＝北），sg＝蜿蜒的左右方向。
+   南路的走向與原本完全相同（投籃機就在南路上）。 */
+const ARM_DEFS = [
+  { name: "南", base: Math.PI / 2, sg: 1 },
+  { name: "東", base: 0, sg: -1 },
+  { name: "西", base: Math.PI, sg: -1 },
+  { name: "北", base: -Math.PI / 2, sg: 1 }
+];
+// 南路的走向（投籃機沿用這條）
+const heading = s => ARM_DEFS[0].base + ARM_DEFS[0].sg * 0.38 * Math.sin(s / 380);
 const W = (lx, ly) => [PLAZA.x + (lx - PC.x) * PK, PLAZA.y + (ly - PC.y) * PK];
-// 投籃機：第一戶與第二戶之間的路邊
+// 投籃機：南路第一戶與第二戶之間的路邊
 const roadAt = s => { let x = PLAZA.x, y = PLAZA.y + RING_OUT - 6; for (let q = 0; q < s; q += 10) { const th = heading(q); x += Math.cos(th) * 10; y += Math.sin(th) * 10; } return { x, y }; };
 const HOOP_MACH = [360, 430].map(s => {
   const P = roadAt(s), th = heading(s), dx = Math.cos(th), dz = Math.sin(th), nx = -dz, nz = dx;   // n＝指向路外
@@ -77,6 +91,102 @@ const hsh = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^=
 const ZONE_KEY = { "皇家電影院": "cinema", "水果遊戲庭": "fruity", "匹克球場": "court", "中央廣場": "plaza", "公共會議室": "plaza", "湖畔": "lake" };
 // 南邊圍籬的缺口（讓街道可以直接走進庭院）
 const isGate = w => w.fence && w.horiz && w.cy > 700 && w.x1 > 292 && w.x0 < 348;
+
+// 第 k 對住戶在街道上的位置（每兩對之間有一個圓環）
+const sOfK = k => Math.floor(k / 2) * SEG_LEN + S_FIRST + (k % 2) * PITCH;
+function mkArm(def) {
+  const a = { ...def, pts: [{ x: PLAZA.x + Math.cos(def.base) * (RING_OUT - 6), y: PLAZA.y + Math.sin(def.base) * (RING_OUT - 6), s: 0 }], reach: 0, maxK: -1, active: true, empty: 0 };
+  a.head = s => a.base + a.sg * 0.38 * Math.sin(s / 380);
+  a.ensure = len => { for (let p = a.pts[a.pts.length - 1]; p.s < len; p = a.pts[a.pts.length - 1]) { const th = a.head(p.s); a.pts.push({ x: p.x + Math.cos(th) * 10, y: p.y + Math.sin(th) * 10, s: p.s + 10 }); } };
+  a.at = s => { a.ensure(s + 20); const f = clamp(s / 10, 0, a.pts.length - 1.001), i = Math.floor(f), u = f - i, p = a.pts[i], q = a.pts[i + 1]; return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u }; };
+  return a;
+}
+// 有向方塊（OBB）：cx,cz＝中心，(ux,uz)＝長軸方向，hx,hz＝半長半寬
+const kbox = (cx, cz, hx, hz) => ({ cx, cz, ux: 1, uz: 0, hx, hz });
+function obbHit(A, B) {
+  const ds = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
+  for (const [ax, az] of ds) {
+    const d = Math.abs((B.cx - A.cx) * ax + (B.cz - A.cz) * az);
+    const ra = A.hx * Math.abs(A.ux * ax + A.uz * az) + A.hz * Math.abs(-A.uz * ax + A.ux * az);
+    const rb = B.hx * Math.abs(B.ux * ax + B.uz * az) + B.hz * Math.abs(-B.uz * ax + B.ux * az);
+    if (d > ra + rb) return false;
+  }
+  return true;
+}
+// 點到有向方塊的距離（在方塊裡面＝0）
+function ptBoxDist(x, y, B) {
+  const dx = x - B.cx, dz = y - B.cz, lx = dx * B.ux + dz * B.uz, lz = -dx * B.uz + dz * B.ux;
+  return Math.hypot(Math.max(Math.abs(lx) - B.hx, 0), Math.max(Math.abs(lz) - B.hz, 0));
+}
+// 不能蓋房子、不能鋪路的區域：湖＋沙灘＋魚販、匹克球場、電影院、水果遊戲庭、貪吃蛇競技場、任務官
+function keepBoxes() {
+  const dm = (m, dw, dd) => [m.w ?? m.L ?? dw, m.d ?? m.W ?? dd];
+  const [cw0, cd0] = dm(COURT, 170, 100), [iw, id] = dm(CIN, 260, 160), [fw, fd] = dm(HALL, 200, 150), [sw, sd] = dm(SNK, 220, 200);
+  const lx0 = LAKE.x - LAKE.rx - 40, lx1 = 724;
+  return [
+    kbox((lx0 + lx1) / 2, LAKE.y, (lx1 - lx0) / 2, LAKE.rz + 50),
+    kbox(COURT.cx, COURT.cz, cw0 / 2 + 60, cd0 / 2 + 70),
+    kbox(CIN.cx, CIN.cz + 20, iw / 2 + 40, id / 2 + 70),
+    kbox(HALL.cx, HALL.cz + 15, fw / 2 + 50, fd / 2 + 65),
+    kbox(SNK.cx, SNK.cz, sw / 2 + 70, sd / 2 + 70),
+    kbox(NPC_STAND.x, NPC_STAND.y, 100, 100)
+  ];
+}
+// 一戶庭院的位置（arm＝哪條街、k＝第幾對、side＝±1 哪一側）
+function mkLot(a, k, side) {
+  const s = sOfK(k), P = a.at(s), th = a.head(s), dx = Math.cos(th), dz = Math.sin(th), nx = -dz * side, nz = dx * side;   // n＝指向「遠離道路」
+  const L = { arm: a, k, side, s, ax: P.x + nx * (EDGE + ZMAX), az: P.y + nz * (EDGE + ZMAX), phi: Math.atan2(-nx, -nz) };
+  L.cs = Math.cos(L.phi); L.sn = Math.sin(L.phi);
+  L.cx = L.ax + (ZMAX / 2) * L.sn; L.cz = L.az + (ZMAX / 2) * L.cs;         // 庭院中心
+  L.box = { cx: L.cx, cz: L.cz, ux: L.cs, uz: -L.sn, hx: LOT_HALF + 8, hz: ZMAX / 2 + 4 };
+  return L;
+}
+/* 把 n 戶住戶分配到四條街：每一輪（第 k 對）依序走過南、東、西、北，各街兩側各放一戶。
+   遇到場館、別條街或別戶庭院就跳過；連續兩對都放不下，這條街就停止延伸。 */
+function layoutTown(n) {
+  const arms = ARM_DEFS.map(mkArm), KEEP = keepBoxes(), placed = [], lots = new Array(n).fill(null);
+  const corrOK = (a, s0, s1) => {
+    for (let s = s0; s <= s1; s += 20) {
+      const p = a.at(s);
+      for (const B of KEEP) if (ptBoxDist(p.x, p.y, B) < EDGE + 12) return false;
+      for (const L of placed) if (L.arm !== a && ptBoxDist(p.x, p.y, L.box) < EDGE + 10) return false;
+    }
+    return true;
+  };
+  const lotOK = L => {
+    for (const B of KEEP) if (obbHit(L.box, B)) return false;
+    for (const P of placed) if (obbHit(L.box, P.box)) return false;
+    for (const a2 of arms) {
+      if (a2 === L.arm || a2.reach <= 0) continue;
+      for (const p of a2.pts) { if (p.s > a2.reach) break; if (ptBoxDist(p.x, p.y, L.box) < EDGE + 8) return false; }
+    }
+    return true;
+  };
+  let hi = 0, k = 0;
+  while (hi < n && k < 600 && arms.some(a => a.active)) {
+    for (const a of arms) {
+      if (!a.active || hi >= n) continue;
+      const sp = sOfK(k), tar = sp + LOT_HALF + 240;
+      if (!corrOK(a, a.reach, tar)) { a.active = false; continue; }
+      a.reach = Math.max(a.reach, tar);
+      let got = 0;
+      for (const side of [1, -1]) {
+        if (hi >= n) break;
+        const L = mkLot(a, k, side);
+        if (lotOK(L)) { L.i = hi; lots[hi++] = L; placed.push(L); a.maxK = k; got++; }
+      }
+      if (got) a.empty = 0; else if (++a.empty >= 2) a.active = false;
+    }
+    k++;
+  }
+  // 保險：如果四條街都被擋住、還有沒位置的住戶，繼續沿南路往下排
+  if (hi < n) {
+    const a = arms[0]; let kk = Math.max(a.maxK + 1, 0);
+    while (hi < n) for (const side of [1, -1]) { if (hi >= n) break; const L = mkLot(a, kk, side); L.i = hi; lots[hi++] = L; placed.push(L); a.maxK = kk; if (side === -1) kk++; }
+    if (a.maxK < kk - 1) a.maxK = kk - 1;
+  }
+  return { arms, lots };
+}
 
 /* 房子外觀（不含裝潢；裝潢由地圖物件負責）：回傳 { g, eh, top, hw, hh } */
 function houseGroup(tier, T) { return houseExterior(Bld, { solid: MAT, glass: MATG }, tier, T); }
@@ -174,8 +284,10 @@ export function createTown(o) {
   const ltex = wtex.clone(); ltex.needsUpdate = true; ltex.wrapS = ltex.wrapT = THREE.RepeatWrapping; ltex.repeat.set(LAKE.rx * 2 / 34, LAKE.rz * 2 / 34);
   const lakeMat = new THREE.MeshLambertMaterial({ map: ltex, transparent: true, opacity: 0.82 });
 
-  let H = [], Hmap = new Map(), hv = "", TH = 800, grid = null, GWc = 0, GHc = 0, worldG = null, anims = [], lakeAnims = [], markers = [], seats = [], inter = [], doorOb = null, screenOb = null, stallOb = null, houseLabels = [], pavMat = null, pavO = 0.95;
-  let lots = [], road = [], carObjs = [], fishSpots = [], lotPick = [];
+  // 世界邊界（碰撞格子的原點）：住戶往北／西擴張時會變成負數
+  let WX0 = 0, WX1 = TW, WY0 = 0, WY1 = 1000;
+  let H = [], Hmap = new Map(), hv = "", grid = null, GWc = 0, GHc = 0, worldG = null, anims = [], lakeAnims = [], markers = [], seats = [], inter = [], doorOb = null, screenOb = null, stallOb = null, houseLabels = [], pavMat = null, pavO = 0.95;
+  let lots = [], carObjs = [], fishSpots = [], lotPick = [];
   let plotObs = [], gs = "";                                  // 自己庭院的花圃互動點、花園狀態簽章
   let pos = { x: PLAZA.x, y: PLAZA.y + 70 }, path = [], yaw = 0, sitting = null, pendingSit = null, near = null, raf = 0, last = 0, areaName = "", lastBeat = 0, wasMoving = false, lastOcc = "", cw = 0, ch = 0, frameN = 0;
   let ang = 0, angT = 0, Z = 1, Zt = 1, pit = P0, pitT = P0, drag = null, pinch = null;
@@ -249,26 +361,26 @@ export function createTown(o) {
   /* 庭院座標（自己的家地圖座標 X,Y）→ 世界座標 */
   const toW = (l, X, Y) => { const lx = (X - 320) * K, lz = (Y - Y0) * K; return { x: l.ax + lx * l.cs + lz * l.sn, z: l.az - lx * l.sn + lz * l.cs }; };
 
-  /* 碰撞與尋路 */
-  const blocked = (x, y) => x < 6 || x > TW - 6 || y < 6 || y > TH - 6 || grid[Math.floor(y / CS) * GWc + Math.floor(x / CS)] === 1;
-  const carBlocked = (x, y, fly) => x < 14 || x > TW - 14 || y < 14 || y > TH - 14 || (!fly && (blocked(x, y) || blocked(x + 9, y) || blocked(x - 9, y) || blocked(x, y + 9) || blocked(x, y - 9)));
-  const markAA = r => { const i0 = Math.max(0, Math.floor((r[0] - R_BODY) / CS)), i1 = Math.min(GWc - 1, Math.floor((r[2] + R_BODY) / CS)), j0 = Math.max(0, Math.floor((r[1] - R_BODY) / CS)), j1 = Math.min(GHc - 1, Math.floor((r[3] + R_BODY) / CS)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) grid[j * GWc + i] = 1; };
+  /* 碰撞與尋路（格子原點在 WX0／WY0，北邊、西邊也能擴張） */
+  const blocked = (x, y) => x < WX0 + 6 || x > WX1 - 6 || y < WY0 + 6 || y > WY1 - 6 || grid[Math.floor((y - WY0) / CS) * GWc + Math.floor((x - WX0) / CS)] === 1;
+  const carBlocked = (x, y, fly) => x < WX0 + 14 || x > WX1 - 14 || y < WY0 + 14 || y > WY1 - 14 || (!fly && (blocked(x, y) || blocked(x + 9, y) || blocked(x - 9, y) || blocked(x, y + 9) || blocked(x, y - 9)));
+  const markAA = r => { const i0 = Math.max(0, Math.floor((r[0] - R_BODY - WX0) / CS)), i1 = Math.min(GWc - 1, Math.floor((r[2] + R_BODY - WX0) / CS)), j0 = Math.max(0, Math.floor((r[1] - R_BODY - WY0) / CS)), j1 = Math.min(GHc - 1, Math.floor((r[3] + R_BODY - WY0) / CS)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) grid[j * GWc + i] = 1; };
   function markRect(l, r) {
     const cc = toW(l, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), hx = (r[2] - r[0]) / 2 * K + R_BODY, hz = (r[3] - r[1]) / 2 * K + R_BODY, rad = Math.hypot(hx, hz);
-    const i0 = Math.max(0, Math.floor((cc.x - rad) / CS)), i1 = Math.min(GWc - 1, Math.floor((cc.x + rad) / CS)), j0 = Math.max(0, Math.floor((cc.z - rad) / CS)), j1 = Math.min(GHc - 1, Math.floor((cc.z + rad) / CS));
+    const i0 = Math.max(0, Math.floor((cc.x - rad - WX0) / CS)), i1 = Math.min(GWc - 1, Math.floor((cc.x + rad - WX0) / CS)), j0 = Math.max(0, Math.floor((cc.z - rad - WY0) / CS)), j1 = Math.min(GHc - 1, Math.floor((cc.z + rad - WY0) / CS));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const px = i * CS + CS / 2 - cc.x, pz = j * CS + CS / 2 - cc.z, lx = px * l.cs - pz * l.sn, lz = px * l.sn + pz * l.cs;
+      const px = WX0 + i * CS + CS / 2 - cc.x, pz = WY0 + j * CS + CS / 2 - cc.z, lx = px * l.cs - pz * l.sn, lz = px * l.sn + pz * l.cs;
       if (Math.abs(lx) <= hx && Math.abs(lz) <= hz) grid[j * GWc + i] = 1;
     }
   }
   const los = (a, b) => { const d = Math.hypot(b.x - a.x, b.y - a.y), n = Math.ceil(d / 3); for (let i = 1; i < n; i++) if (blocked(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false; return true; };
   function findPath(sx, sy, tx, ty) {
-    const ci = v => clamp(Math.floor(v / CS), 0, GWc - 1), cj = v => clamp(Math.floor(v / CS), 0, GHc - 1);
+    const ci = v => clamp(Math.floor((v - WX0) / CS), 0, GWc - 1), cj = v => clamp(Math.floor((v - WY0) / CS), 0, GHc - 1);
     const s = cj(sy) * GWc + ci(sx), goal = cj(ty) * GWc + ci(tx), prev = new Int32Array(GWc * GHc).fill(-2), q = [s]; prev[s] = -1;
     const ok = (i, j) => i >= 0 && j >= 0 && i < GWc && j < GHc && !grid[j * GWc + i];
     let best = s, bd = Infinity;
     for (let h = 0; h < q.length; h++) {
-      const k = q[h], i = k % GWc, j = (k / GWc) | 0, d = Math.hypot(i * CS + CS / 2 - tx, j * CS + CS / 2 - ty);
+      const k = q[h], i = k % GWc, j = (k / GWc) | 0, d = Math.hypot(WX0 + i * CS + CS / 2 - tx, WY0 + j * CS + CS / 2 - ty);
       if (d < bd - 0.01) { bd = d; best = k; }
       if (k === goal) { best = k; break; }
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -277,7 +389,7 @@ export function createTown(o) {
         prev[nk] = k; q.push(nk);
       }
     }
-    const pts = []; for (let k = best; k !== -1; k = prev[k]) pts.push({ x: (k % GWc) * CS + CS / 2, y: ((k / GWc) | 0) * CS + CS / 2 });
+    const pts = []; for (let k = best; k !== -1; k = prev[k]) pts.push({ x: WX0 + (k % GWc) * CS + CS / 2, y: WY0 + ((k / GWc) | 0) * CS + CS / 2 });
     pts.reverse(); pts[0] = { x: sx, y: sy };
     if (!blocked(tx, ty) && ci(tx) === (best % GWc) && cj(ty) === ((best / GWc) | 0)) pts.push({ x: tx, y: ty });
     const out = []; let a = pts[0], i = 0;
@@ -449,44 +561,55 @@ export function createTown(o) {
     if (worldG) { scene.remove(worldG); dispose(worldG); }
     houseLabels.forEach(x => x.el.remove()); houseLabels = [];
     worldG = new THREE.Group(); scene.add(worldG); worldG.visible = !inHome; anims = []; lakeAnims = []; markers = []; seats = []; doorOb = null; screenOb = null; stallOb = null; carObjs = []; fishSpots = []; lotPick = []; plotObs = []; slotObs = [];
-    const S0 = o.scenes[0], n = Math.max(1, H.length), kN = Math.ceil(n / 2);
-    const sOfK = k => Math.floor(k / 2) * SEG_LEN + S_FIRST + (k % 2) * PITCH;   // 第 k 對住戶在街道上的位置
-    const G = Math.ceil(n / SEG_HOUSES), kLast = (kN - 1) % 2;
-    const roadLen = (G - 1) * SEG_LEN + S_FIRST + kLast * PITCH + LOT_HALF + 170;
-    const rbS = []; for (let g = 1; g < G; g++) rbS.push(g * SEG_LEN); rbS.push(roadLen);   // 所有圓環的位置（最後一個＝盡頭）
-    const nearRb = s => rbS.some(r => Math.abs(s - r) < 85);
-    road = []; { let x = PLAZA.x, y = PLAZA.y + RING_OUT - 6; for (let s = 0; s <= roadLen; s += 10) { road.push({ x, y, s }); const th = heading(s); x += Math.cos(th) * 10; y += Math.sin(th) * 10; } }
-    const end = road[road.length - 1];
-    TH = Math.ceil(end.y + 400);
-    GWc = Math.ceil(TW / CS); GHc = Math.ceil(TH / CS); grid = new Uint8Array(GWc * GHc);
-    const at = s => { const f = clamp(s / 10, 0, road.length - 1.001), i = Math.floor(f), u = f - i, p = road[i], q = road[i + 1]; return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u }; };
+    const S0 = o.scenes[0];
+
+    /* 佈局：四條街分配住戶，並算出每條街的長度、圓環位置 */
+    const layout = layoutTown(H.length), arms = layout.arms.filter(a => a.maxK >= 0);
+    for (const a of arms) {
+      const kN = a.maxK + 1, G = Math.ceil(kN / 2), kLast = (kN - 1) % 2;
+      a.roadLen = (G - 1) * SEG_LEN + S_FIRST + kLast * PITCH + LOT_HALF + 170;
+      a.rbS = []; for (let g = 1; g < G; g++) a.rbS.push(g * SEG_LEN); a.rbS.push(a.roadLen);   // 所有圓環的位置（最後一個＝盡頭）
+      a.ensure(a.roadLen + 20); a.rd = a.pts.filter(p => p.s <= a.roadLen);
+      a.nearRb = s => a.rbS.some(r => Math.abs(s - r) < 85);
+    }
+    // 世界邊界：涵蓋所有庭院與街道，再加一圈緩衝
+    { let mnx = 0, mxx = TW, mny = 0, mxy = 1000;
+      layout.lots.forEach(L => { if (!L) return; const r = LOT_HALF + ZMAX + 60; mnx = Math.min(mnx, L.cx - r); mxx = Math.max(mxx, L.cx + r); mny = Math.min(mny, L.cz - r); mxy = Math.max(mxy, L.cz + r); });
+      arms.forEach(a => { const e = a.rd[a.rd.length - 1]; mnx = Math.min(mnx, e.x - 160); mxx = Math.max(mxx, e.x + 160); mny = Math.min(mny, e.y - 160); mxy = Math.max(mxy, e.y + 160); });
+      WX0 = Math.min(0, Math.floor((mnx - 100) / CS) * CS); WY0 = Math.min(0, Math.floor((mny - 100) / CS) * CS);
+      WX1 = Math.max(TW, Math.ceil((mxx + 100) / CS) * CS); WY1 = Math.max(1000, Math.ceil((mxy + 100) / CS) * CS); }
+    GWc = Math.ceil((WX1 - WX0) / CS); GHc = Math.ceil((WY1 - WY0) / CS); grid = new Uint8Array(GWc * GHc);
     const proxy = (ob, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), proxyMat); m.position.set(x, y, z); m.visible = false; m.userData.ob = ob; worldG.add(m); lotPick.push(m); };
     const addMarker = (ob, top, mat = markMat) => { const m = new THREE.Mesh(markGeo, mat); m.userData.keep = true; m.visible = false; worldG.add(m); markers.push({ ob, m, top }); };
     const solids = [];
 
     /* 地面（大草地） */
+    const gwid = WX1 - WX0 + 1600, ghei = WY1 - WY0 + 1600;
     const tc = document.createElement("canvas"); tc.width = tc.height = 64; const tx = tc.getContext("2d"); tx.fillStyle = "#6dbb5a"; tx.fillRect(0, 0, 64, 64); tx.fillStyle = "#66b354"; tx.fillRect(0, 0, 32, 32); tx.fillRect(32, 32, 32, 32);
-    const tex = new THREE.CanvasTexture(tc); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.repeat.set((TW + 1600) / 64, (TH + 1600) / 64);
-    const gm = new THREE.Mesh(new THREE.PlaneGeometry(TW + 1600, TH + 1600), new THREE.MeshLambertMaterial({ map: tex })); gm.rotation.x = -Math.PI / 2; gm.position.set(TW / 2, 0, TH / 2); gm.receiveShadow = true; worldG.add(gm);
+    const tex = new THREE.CanvasTexture(tc); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.repeat.set(gwid / 64, ghei / 64);
+    const gm = new THREE.Mesh(new THREE.PlaneGeometry(gwid, ghei), new THREE.MeshLambertMaterial({ map: tex })); gm.rotation.x = -Math.PI / 2; gm.position.set((WX0 + WX1) / 2, 0, (WY0 + WY1) / 2); gm.receiveShadow = true; worldG.add(gm);
 
-    /* 道路：人行道、柏油路面、中線；廣場圓環；盡頭的迴轉道 */
+    /* 道路：每條街的人行道、柏油路面、中線；廣場圓環；各街盡頭與途中的迴轉道 */
     const rb = new Bld([0, -1e5, 0]);
-    const ribbon = (hw, y, col, i0, i1, stepI = 1) => {
+    const ribbon = (a, hw, y, col, i0, i1, stepI = 1) => {
+      const rd = a.rd;
       for (let i = i0; i < i1; i += stepI) {
-        const p = road[i], q = road[Math.min(road.length - 1, i + (stepI > 1 ? 2 : 1))];
-        const np = heading(p.s), nq = heading(q.s), ax = -Math.sin(np), az = Math.cos(np), bx = -Math.sin(nq), bz = Math.cos(nq);
+        const p = rd[i], q = rd[Math.min(rd.length - 1, i + (stepI > 1 ? 2 : 1))];
+        const np = a.head(p.s), nq = a.head(q.s), ax = -Math.sin(np), az = Math.cos(np), bx = -Math.sin(nq), bz = Math.cos(nq);
         rb.quad(col, [p.x + ax * hw, y, p.y + az * hw], [p.x - ax * hw, y, p.y - az * hw], [q.x - bx * hw, y, q.y - bz * hw], [q.x + bx * hw, y, q.y + bz * hw]);
       }
     };
     const annulus = (r0, r1, y, col, N = 56) => { for (let k = 0; k < N; k++) { const a0 = k / N * Math.PI * 2, a1 = (k + 1) / N * Math.PI * 2, P = (r, a) => [PLAZA.x + Math.cos(a) * r, y, PLAZA.y + Math.sin(a) * r]; rb.quad(col, P(r0, a0), P(r1, a0), P(r1, a1), P(r0, a1)); } };
     const discAt = (cx, cz, r, y, col, N = 40) => { for (let k = 0; k < N; k++) { const a0 = k / N * Math.PI * 2, a1 = (k + 1) / N * Math.PI * 2; rb.tri(col, [cx, y, cz], [cx + Math.cos(a0) * r, y, cz + Math.sin(a0) * r], [cx + Math.cos(a1) * r, y, cz + Math.sin(a1) * r]); } };
-    ribbon(EDGE, 0.06, "#d8d2c4", 0, road.length - 1);
-    ribbon(ROAD_HW, 0.1, "#8e949e", 0, road.length - 1);
-    for (let i = 4; i < road.length - 4; i += 4) if (!nearRb(road[i].s)) ribbon(0.8, 0.14, "#f0d9a5", i, i + 1, 2);
+    for (const a of arms) {
+      ribbon(a, EDGE, 0.06, "#d8d2c4", 0, a.rd.length - 1);
+      ribbon(a, ROAD_HW, 0.1, "#8e949e", 0, a.rd.length - 1);
+      for (let i = 4; i < a.rd.length - 4; i += 4) if (!a.nearRb(a.rd[i].s)) ribbon(a, 0.8, 0.14, "#f0d9a5", i, i + 1, 2);
+    }
     discAt(PLAZA.x, PLAZA.y, RING_IN, 0.05, "#cfc8b8");
     annulus(RING_IN, RING_OUT + 12, 0.06, "#d8d2c4"); annulus(RING_IN + 6, RING_OUT, 0.1, "#8e949e");
-    rbS.forEach(s => { const P = at(s); discAt(P.x, P.y, 76, 0.07, "#d8d2c4"); discAt(P.x, P.y, 64, 0.11, "#8e949e"); discAt(P.x, P.y, 24, 0.15, "#78c45f"); });
-    // 場所之間的小徑
+    for (const a of arms) a.rbS.forEach(s => { const P = a.at(s); discAt(P.x, P.y, 76, 0.07, "#d8d2c4"); discAt(P.x, P.y, 64, 0.11, "#8e949e"); discAt(P.x, P.y, 24, 0.15, "#78c45f"); });
+    // 場所之間的小徑（比柏油路面低一點點，經過街道時會被路面蓋住）
     const D45 = (RING_OUT + 3) * Math.SQRT1_2, TRAIL_X = PLAZA.x + 370, FRU_Z = HALL.cz + HALL.d / 2 + 30, SNK_Z = COURT.cz + 110;
     const trails = [
       [[PLAZA.x + RING_OUT + 3, PLAZA.y], [TRAIL_X, PLAZA.y]],
@@ -499,18 +622,18 @@ export function createTown(o) {
     trails.forEach(pts => {
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len, nx = -dz * TW_ / 2, nz = dx * TW_ / 2;
-        rb.quad("#d8c89a", [a[0] + nx, 0.11, a[1] + nz], [a[0] - nx, 0.11, a[1] - nz], [b[0] - nx, 0.11, b[1] - nz], [b[0] + nx, 0.11, b[1] + nz]);
-        if (i > 0) discAt(a[0], a[1], TW_ / 2, 0.11, "#d8c89a", 16);
+        rb.quad("#d8c89a", [a[0] + nx, 0.08, a[1] + nz], [a[0] - nx, 0.08, a[1] - nz], [b[0] - nx, 0.08, b[1] - nz], [b[0] + nx, 0.08, b[1] + nz]);
+        if (i > 0) discAt(a[0], a[1], TW_ / 2, 0.08, "#d8c89a", 16);
         for (let s = 50; s < len - 20; s += 130) { const side = trailLamps.length % 2 ? -1 : 1; trailLamps.push({ x: a[0] + dx * s - dz * side * (TW_ / 2 + 9), z: a[1] + dz * s + dx * side * (TW_ / 2 + 9) }); }
       }
     });
     worldG.add(rb.mesh(MAT, false));
-    rbS.forEach(s => { const P = at(s), m = MODEL.tree.mk(S0, {}); m.position.set(P.x, 0, P.y); m.scale.setScalar(0.8); worldG.add(m); solids.push([P.x - 24, P.y - 24, P.x + 24, P.y + 24]); });
+    for (const a of arms) a.rbS.forEach(s => { const P = a.at(s), m = MODEL.tree.mk(S0, {}); m.position.set(P.x, 0, P.y); m.scale.setScalar(0.8); worldG.add(m); solids.push([P.x - 24, P.y - 24, P.x + 24, P.y + 24]); });
 
     /* 街邊的樹與路燈（兩戶之間） */
-    for (let k = 0; k < kN; k++) {
-      const s = sOfK(k) + PITCH / 2; if (s > roadLen - 40) continue;
-      const P = at(s), th = heading(s), dx = Math.cos(th), dz = Math.sin(th);
+    for (const a of arms) for (let k = 0; k <= a.maxK; k++) {
+      const s = sOfK(k) + PITCH / 2; if (s > a.roadLen - 40) continue;
+      const P = a.at(s), th = a.head(s), dx = Math.cos(th), dz = Math.sin(th);
       [1, -1].forEach(side => {
         const x = P.x + (-dz * side) * 38, z = P.y + (dx * side) * 38, id = (side === 1) === (k % 2 === 0) ? "tree" : "lamp";
         const m = MODEL[id].mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.8); worldG.add(m); solids.push([x - 4, z - 4, x + 4, z + 4]);
@@ -520,30 +643,33 @@ export function createTown(o) {
     /* 路燈 */
     {
       const lp = [];
-      for (let s = 50, k = 0; s < roadLen; s += 90, k++) { if (nearRb(s)) continue; const P = at(s), th = heading(s), side = k % 2 ? -1 : 1; lp.push({ x: P.x - Math.sin(th) * side * 44, z: P.y + Math.cos(th) * side * 44 }); }
+      for (const a of arms) for (let s = 50, k = 0; s < a.roadLen; s += 90, k++) { if (a.nearRb(s)) continue; const P = a.at(s), th = a.head(s), side = k % 2 ? -1 : 1; lp.push({ x: P.x - Math.sin(th) * side * 44, z: P.y + Math.cos(th) * side * 44 }); }
       for (let a = 0; a < 8; a++) { const t = a * Math.PI / 4 + Math.PI / 8; lp.push({ x: PLAZA.x + Math.cos(t) * 178, z: PLAZA.y + Math.sin(t) * 178 }); }
       lp.push({ x: PLAZA.x, z: PLAZA.y - 10 }, { x: NPC_STAND.x - 30, z: 336 }, { x: NPC_STAND.x + 30, z: 336 });
       trailLamps.forEach(p => lp.push(p));
       [[CIN.cx - 116, 168], [CIN.cx + 132, 150], [COURT.cx - 80, COURT.cz + 67], [COURT.cx + 80, COURT.cz + 67], [HALL.cx - 75, HALL.cz + 57], [HALL.cx + 75, HALL.cz + 57], [HALL.cx, HALL.cz - 45], [590, 170], [590, 330], [290, 170], [290, 330], [440, 120], [440, 380]].forEach(([x, z]) => lp.push({ x, z }));
       lamps.setPoints(lp);
-      lamps.setRoad(road.map(p => ({ x: p.x, z: p.y })));
+      lamps.setRoad(arms.map(a => a.rd.map(p => ({ x: p.x, z: p.y }))));
       lamps.setSpots([{ x: PLAZA.x, z: PLAZA.y, r: 250 }, { x: COURT.cx, z: COURT.cz, r: 170 }, { x: CIN.cx, z: CIN.cz + 40, r: 190 }, { x: HALL.cx, z: HALL.cz + 20, r: 150 }, { x: NPC_STAND.x, z: 312, r: 110 }, { x: 436, z: 250, r: 210 }, { x: SNK.cx, z: SNK.cz, r: 220 }]);
     }
 
-    /* 廣場：公共會議室與周圍的樹 */
+    /* 廣場：公共會議室與周圍的樹（四條街的出口不種樹） */
     const pv = pavilionGroup(S0, anims); pv.g.scale.setScalar(PK); pv.g.position.set(PLAZA.x, 0, PLAZA.y); worldG.add(pv.g); pavMat = pv.mat; pavG = pv.g; pavWalls = pv.walls; pavScr = pv.scr;
     const R = (cx, cy, hx, tp, bt) => { const [a, b] = W(cx, cy); return [a - hx * PK, b - tp * PK, a + hx * PK, b + bt * PK]; };
     [[466, 34], [616, 34], [466, 132], [541, 132], [616, 132]].forEach(([x, y]) => solids.push(R(x, y, 5, 5, 5)));
     solids.push(R(541, 92, 48, 14, 2), R(541, 40, 30, 6, 4));
-    for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; if (k === 0 || Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2))) < 0.5) continue; const x = PLAZA.x + Math.cos(a) * (RING_OUT + 40), z = PLAZA.y + Math.sin(a) * (RING_OUT + 40), m = MODEL.tree.mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.8); worldG.add(m); solids.push([x - 5, z - 5, x + 5, z + 5]); }
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * Math.PI * 2; if (k === 0 || arms.some(r => Math.abs(Math.atan2(Math.sin(a - r.base), Math.cos(a - r.base))) < 0.5)) continue;
+      const x = PLAZA.x + Math.cos(a) * (RING_OUT + 40), z = PLAZA.y + Math.sin(a) * (RING_OUT + 40), m = MODEL.tree.mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.8); worldG.add(m); solids.push([x - 5, z - 5, x + 5, z + 5]);
+    }
     houseLabels.push({ el: mkLabel("🏛 公共會議室", "obj"), x: PLAZA.x, y: 62, z: PLAZA.y });
     for (let k = 1; k <= 8; k++) { const [wx, wz] = W(505 + 24 * ((k - 1) % 4), k <= 4 ? 66 : 104), ob = { seat: k, sx: wx, sy: wz, fx: wx, fz: wz }; seats.push(ob); proxy(ob, 12, 18, 12, wx, 9, wz); addMarker(ob, 22, markMat2); }
     { const [wx, wz] = W(541, 40), [fx0, fz0] = W(541, 58); screenOb = { screen: 1, sx: fx0, sy: fz0, fx: wx, fz: wz }; proxy(screenOb, 60 * PK, 40, 12, wx, 22, wz); addMarker(screenOb, 46); }
 
     /* 風景湖 */
     buildLake(solids);
-    for (let j = Math.floor((LAKE.y - LAKE.rz - 8) / CS); j <= Math.ceil((LAKE.y + LAKE.rz + 8) / CS); j++) for (let i = Math.floor((LAKE.x - LAKE.rx - 8) / CS); i <= Math.ceil((LAKE.x + LAKE.rx + 8) / CS); i++) {
-      const cx = i * CS + CS / 2, cz = j * CS + CS / 2, ex = (cx - LAKE.x) / (LAKE.rx + 3), ez = (cz - LAKE.y) / (LAKE.rz + 3);
+    for (let j = Math.floor((LAKE.y - LAKE.rz - 8 - WY0) / CS); j <= Math.ceil((LAKE.y + LAKE.rz + 8 - WY0) / CS); j++) for (let i = Math.floor((LAKE.x - LAKE.rx - 8 - WX0) / CS); i <= Math.ceil((LAKE.x + LAKE.rx + 8 - WX0) / CS); i++) {
+      const cx = WX0 + i * CS + CS / 2, cz = WY0 + j * CS + CS / 2, ex = (cx - LAKE.x) / (LAKE.rx + 3), ez = (cz - LAKE.y) / (LAKE.rz + 3);
       if (ex * ex + ez * ez < 1 && Math.abs(cx - BR.x) > 19) grid[j * GWc + i] = 1;
     }
     [20, 75, 135, 205, 255, 315].forEach(deg => {
@@ -564,14 +690,12 @@ export function createTown(o) {
       reg.labels.forEach(([t, x, y, z]) => houseLabels.push({ el: mkLabel(t, "obj"), x, y, z }));
     });
 
-    /* 住戶的庭院位置（沿著曲線街道，兩側交錯），以及停在路邊的車 */
+    /* 住戶的庭院位置（沿著四條街，兩側交錯），以及停在路邊的車 */
     H.forEach((h, i) => {
-      const k = i >> 1, side = i % 2 ? -1 : 1, s = sOfK(k), P = at(s), th = heading(s), dx = Math.cos(th), dz = Math.sin(th);
-      const nx = -dz * side, nz = dx * side;                     // 指向「遠離道路」
+      const L = layout.lots[i]; if (!L) return;
+      const side = L.side, s = L.s, ar = L.arm;
       const tier = clamp(h.tier | 0, 0, MAX_TIER), deco = clamp(h.deco | 0, 0, 6);
-      const l = { i, h, mine: h.uid === o.uid, tier, M: mapFor(tier, deco), ax: P.x + nx * (EDGE + ZMAX), az: P.y + nz * (EDGE + ZMAX), phi: Math.atan2(-nx, -nz), g: null, built: false, anims: [], proxies: [], plantG: null, plotObs: [], slotObs: [], cars: [] };
-      l.cs = Math.cos(l.phi); l.sn = Math.sin(l.phi);
-      const cc = toW(l, 320, (Y0 + Y1) / 2); l.cx = cc.x; l.cz = cc.z;
+      const l = { ...L, i, h, mine: h.uid === o.uid, tier, M: mapFor(tier, deco), g: null, built: false, anims: [], proxies: [], plantG: null, plotObs: [], slotObs: [], cars: [] };
       lots.push(l);
       // 碰撞：房子、庭院物件、泳池、圍籬
       const M = l.M;
@@ -600,7 +724,7 @@ export function createTown(o) {
       // 這戶的車庫車輛：停在自家門前的路邊
       const ids = (h.cars || []).filter(id => MODEL[id] && CAR_BY[id]).slice(0, HOUSE[tier].cars || 1);
       l.cars = ids.map((id, idx) => {
-        const so = s + (idx ? 48 : -48), Q = at(so), tq = heading(so), qx = Math.cos(tq), qz = Math.sin(tq), nqx = -qz * side, nqz = qx * side;
+        const so = s + (idx ? 48 : -48), Q = ar.at(so), tq = ar.head(so), qx = Math.cos(tq), qz = Math.sin(tq), nqx = -qz * side, nqz = qx * side;
         const px0 = Q.x + nqx * (ROAD_HW - 17), pz0 = Q.y + nqz * (ROAD_HW - 17), hd = Math.PI / 2 - tq + (side === 1 ? 0 : Math.PI), mod = MODEL[id];
         const node = mod.mk({}, {}); node.position.set(px0, 0, pz0); node.rotation.y = hd - Math.PI / 2; worldG.add(node);
         const ob = { sx: px0, sy: pz0, fx: px0, fz: pz0, r: 34 };
