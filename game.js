@@ -173,6 +173,8 @@ export async function load(u, isAdm) {
     fishCnt: Math.max(0, sv.fishCnt | 0)
   };
   state.equipped.cars = Array.isArray(state.equipped.cars) ? state.equipped.cars.filter(id => CAR_BY[id]) : ["car_bike"];
+    // 若上次存檔失敗，把還沒寫進雲端的 coin 補回來，避免重新整理後消失
+  if (pend.coins || pend.earn) { state.coins += pend.coins; state.totalEarned += pend.earn; dirty = true; }
   rank = Math.max(0, Math.min(RANKS.length - 1, (r?.exists() ? r.data().rank : 0) | 0));
   rewards = rw ? rw.docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.active !== false).sort((a, b) => (a.cost || 0) - (b.cost || 0)) : [];
   myReqs = rq ? rq.docs.map(x => ({ id: x.id, ...x.data() })).sort((a, b) => secs(b.requestedAt) - secs(a.requestedAt)) : [];
@@ -197,7 +199,7 @@ export async function flush() {
   const { coins, totalEarned, ...rest } = state, p = pend;
   pend = { coins: 0, earn: 0 }; dirty = false;
   try { await setDoc(doc(db, "users", user.uid, "game", "state"), { ...rest, coins: increment(p.coins), totalEarned: increment(p.earn), updatedAt: serverTimestamp() }, { merge: true }); }
-  catch (e) { console.error("遊戲存檔失敗", e); pend.coins += p.coins; pend.earn += p.earn; dirty = true; }
+  catch (e) { console.error("遊戲存檔失敗", e); pend.coins += p.coins; pend.earn += p.earn; dirty = true; toast("⚠ 遊戲存檔失敗：" + (e.code || e.message)); }
 }
 
 /* ═════════ 跟進網站任務（併入「每日任務」；自動同步，學員不用另外登入）═════════
