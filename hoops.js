@@ -153,9 +153,10 @@ export function createHoops(ctx) {
     if (pkWaiting && pkData && pkData.p1 === api.uid && pkData.ph === "play" && pkData.start > 0) beginPk(1, pkData.start, pkData.n2 || "對手");
     else if (pkWaiting && !pkData && Date.now() - waitSince > 2500) { pkWaiting = false; showMenu(); ctx.note && ctx.note("PK 挑戰已取消"); }
   }
-  async function pkEnter() {
+    async function pkEnter() {
+    if (api.gate && api.gate.blocked("hoopPk")) { closeGame(); api.gate.ad("hoopPk"); return; }   // PK 玩滿 3 次：先看廣告
     if (pkBusy) return; pkBusy = true; subPk();
-    try {
+      try {
       for (let k = 0; k < 3; k++) {
         const s = await getDoc(pkRef), d = s.exists() ? s.data() : null, t = api.now();
         const fresh = !!d && ((d.ph === "wait" && t - d.t < 20000) || (d.ph === "play" && t - d.t < 150000));
@@ -201,7 +202,8 @@ export function createHoops(ctx) {
     showEnd({ pk: true, kind, forfeit, mine, os, coins });
   }
   function forfeitPk() { return updateDoc(pkRef, { ["f" + gm.role]: 2, ["s" + gm.role]: gm.total, t: api.now() }).catch(() => {}); }
-  function beginPk(role, start, oppName) {
+    function beginPk(role, start, oppName) {
+    if (api.gate) api.gate.use("hoopPk");
     pkWaiting = false; gm = { kind: "pk", role, start, opp: String(oppName || "對手").slice(0, 12), idx: 0, lp: 0, total: 0, swish: 0, bank: 0, res: [], over: false, fin: false };
     pushedScore = -1; pushAt = api.now(); fx = []; aim = null; ball = newBall(api.now(), false);
     panel.classList.add("hidden"); panel.innerHTML = "";
@@ -432,22 +434,28 @@ export function createHoops(ctx) {
 
   /* ───────── 面板：選單、等待、結算 ───────── */
   const show = html => { panel.innerHTML = html; panel.classList.remove("hidden"); };
-  function showMenu() {
+    function showMenu() {
     gm = null; pkWaiting = false; aim = null; ball = null;
     const i = api.info(), w = waitingFor();
+    const lim = n => !i.adOn ? "" : n <= 0 ? "" : n >= 999 ? "" : `（剩 ${n} 次）`;
+    const soloTxt = i.adOn && i.solo <= 0 ? "📺 看廣告後再玩單人" : "🏀 單人挑戰" + lim(i.solo);
+    const pkTxt = i.adOn && i.pk <= 0 ? "📺 看廣告後再玩 PK" : (w ? "⚔️ 加入 " + esc(w.n1) + " 的 PK" : "⚔️ 找學員 PK") + lim(i.pk);
     show(`<div class="hp-big">🏀</div><h3>投籃機</h3>
 <p>手指<b>按住球</b>，朝籃框的方向滑再放開就投籃：<b>滑的角度＝球飛的方向，滑越長力道越大</b>。<br>空心進球 <b>2 分</b>；碰到籃框／籃板才進 <b>1 分</b>。</p>
 <div class="hp-lvs"><span>① ${LV_NAME[0]}</span><span>② ${LV_NAME[1]}</span><span>③ ${LV_NAME[2]}</span></div>
-<div class="hp-btns"><button type="button" class="hp-btn" data-solo>🏀 單人挑戰</button><button type="button" class="hp-btn" data-pk>⚔️ ${w ? "加入 " + esc(w.n1) + " 的 PK" : "找學員 PK"}</button><button type="button" class="hp-btn alt" data-x>離開</button></div>
-<p class="hp-small">單人：每關 ${LV_SEC} 秒，本關拿到 ${NEED} 分才能過關，總分 ÷ 2 ＝ coin。<br>PK：三關都要玩，總分高的獲勝，贏的人得 ${i.pkCoin} coin。<br>今天投籃機還能賺 ${i.left} / ${i.cap} coin。</p>`);
+<div class="hp-btns"><button type="button" class="hp-btn" data-solo>${soloTxt}</button><button type="button" class="hp-btn" data-pk>${pkTxt}</button><button type="button" class="hp-btn alt" data-x>離開</button></div>
+<p class="hp-small">單人：每關 ${LV_SEC} 秒，本關拿到 ${NEED} 分才能過關，總分 ÷ 2 ＝ coin。<br>PK：三關都要玩，總分高的獲勝，贏的人得 ${i.pkCoin} coin。<br>單人、PK 各玩滿 3 次要看一次廣告才能繼續。<br>今天投籃機還能賺 ${i.left} / ${i.cap} coin。</p>`);
     panel.querySelector("[data-solo]").onclick = startSolo;
     panel.querySelector("[data-pk]").onclick = pkEnter;
     panel.querySelector("[data-x]").onclick = closeGame;
   }
   function startSolo() {
+    if (api.gate && api.gate.blocked("hoopSolo")) { closeGame(); api.gate.ad("hoopSolo"); return; }   // 單人玩滿 3 次：先看廣告
+    if (api.gate) api.gate.use("hoopSolo");
     const n = api.now(); gm = { kind: "solo", idx: 0, lvStart: n + CD_SEC * 1000, total: 0, lp: 0, swish: 0, bank: 0, res: [], over: false, fin: false };
     ball = newBall(n, false); fx = []; aim = null; panel.classList.add("hidden"); panel.innerHTML = "";
   }
+
   function showWait() {
     pkWaiting = true; waitBeat = api.now(); waitSince = Date.now(); subPk();
     show(`<div class="hp-big">⚔️</div><h3>等待對手…</h3><p>PK 挑戰已建立！<br>另一位學員走到投籃機、按「找學員 PK」就會自動開始。</p><div class="hp-btns"><button type="button" class="hp-btn alt" data-cancel>取消等待</button></div>`);
