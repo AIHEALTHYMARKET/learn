@@ -656,18 +656,16 @@ export function createTown(o) {
     const S0 = o.scenes[0];
 
     /* 佈局：四條街分配住戶，並算出每條街的長度、圓環位置 */
-    const layout = layoutTown(H.length), arms = layout.arms.filter(a => a.maxK >= 0);
-    for (const a of arms) {
-      const kN = a.maxK + 1, G = Math.ceil(kN / 2), kLast = (kN - 1) % 2;
-      a.roadLen = (G - 1) * SEG_LEN + S_FIRST + kLast * PITCH + LOT_HALF + 170;
-      a.rbS = []; for (let g = 1; g < G; g++) a.rbS.push(g * SEG_LEN); a.rbS.push(a.roadLen);   // 所有圓環的位置（最後一個＝盡頭）
-      a.ensure(a.roadLen + 20); a.rd = a.pts.filter(p => p.s <= a.roadLen);
-      a.nearRb = s => a.rbS.some(r => Math.abs(s - r) < 85);
-    }
+    const layout = layoutTown(H.length), arms = layout.arms;
+for (const a of arms) {
+  a.ensure(a.roadLen + 20); a.rd = a.pts.filter(p => p.s <= a.roadLen);
+  a.nearRb = s => a.rbS.some(r => Math.abs(s - r) < 85);
+}
+
     // 世界邊界：涵蓋所有庭院與街道，再加一圈緩衝
     { let mnx = 0, mxx = TW, mny = 0, mxy = 1000;
       layout.lots.forEach(L => { if (!L) return; const r = LOT_HALF + ZMAX + 60; mnx = Math.min(mnx, L.cx - r); mxx = Math.max(mxx, L.cx + r); mny = Math.min(mny, L.cz - r); mxy = Math.max(mxy, L.cz + r); });
-      arms.forEach(a => { const e = a.rd[a.rd.length - 1]; mnx = Math.min(mnx, e.x - 160); mxx = Math.max(mxx, e.x + 160); mny = Math.min(mny, e.y - 160); mxy = Math.max(mxy, e.y + 160); });
+      arms.forEach(a => a.rd.forEach((e, i) => { if (i % 5) return; mnx = Math.min(mnx, e.x - 160); mxx = Math.max(mxx, e.x + 160); mny = Math.min(mny, e.y - 160); mxy = Math.max(mxy, e.y + 160); }));
       WX0 = Math.min(0, Math.floor((mnx - 100) / CS) * CS); WY0 = Math.min(0, Math.floor((mny - 100) / CS) * CS);
       WX1 = Math.max(TW, Math.ceil((mxx + 100) / CS) * CS); WY1 = Math.max(1000, Math.ceil((mxy + 100) / CS) * CS); }
     GWc = Math.ceil((WX1 - WX0) / CS); GHc = Math.ceil((WY1 - WY0) / CS); grid = new Uint8Array(GWc * GHc);
@@ -724,7 +722,7 @@ export function createTown(o) {
 
     /* 街邊的樹與路燈（兩戶之間） */
     for (const a of arms) for (let k = 0; k <= a.maxK; k++) {
-      const s = sOfK(k) + PITCH / 2; if (s > a.roadLen - 40) continue;
+      const s = a.sOf(k) + a.pitch / 2; if (s > a.roadLen - 40) continue;
       const P = a.at(s), th = a.head(s), dx = Math.cos(th), dz = Math.sin(th);
       [1, -1].forEach(side => {
         const x = P.x + (-dz * side) * 38, z = P.y + (dx * side) * 38, id = (side === 1) === (k % 2 === 0) ? "tree" : "lamp";
