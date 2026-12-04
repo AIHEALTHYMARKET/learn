@@ -1,8 +1,10 @@
 /* ═════════ 即時天氣：依「柔佛・峇株巴轄（Batu Pahat）」的真實天氣＋日出日落，改變遊戲場景 ═════════
    ・資料來源：Open-Meteo（免費、免金鑰），每 10 分鐘更新一次，並暫存在瀏覽器；連不上時沿用上一次的資料（沒有資料＝晴天）。
    ・天空：程式繪製的擬真天空（大氣漸層、日出日落霞光、太陽與月亮的光暈、星空、會飄動且有明暗立體感的雲層），
-     雲量、雨量、起霧都會改變天空；天空在地平線處與地面的霧氣顏色完全一致，所以天地銜接自然。
-   ・降雨：雨絲依雨量變化（毛毛雨 → 大雨），雷雨會打閃電；起霧時視野縮短。
+     雲量、雨量、起霧都會改變天空。
+   ・【已移除場景霧氣】scene.fog 的距離霧不再縮短視野（遠方的房子、場館永遠看得清楚）；
+     下雨、起霧仍會改變天空顏色與光線，只是不再用霧遮住遠景。
+   ・降雨：雨絲依雨量變化（毛毛雨 → 大雨），雷雨會打閃電。
    ・光線：陽光、環境光隨時間與雲量、雨量變暗；進到室內時恢復正常亮度。
    ・測試：在瀏覽器主控台輸入 __gameWeather.force("heavy")，可強制套用：
        clear 晴、cloudy 多雲、overcast 陰、drizzle 毛毛雨、rain 下雨、heavy 大雨、storm 雷雨、fog 霧、dusk 黃昏、night 夜晚；
@@ -13,6 +15,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 export const PLACE = { name: "峇株巴轄", lat: 1.8548, lon: 102.9325 };
 const API = `https://api.open-meteo.com/v1/forecast?latitude=${PLACE.lat}&longitude=${PLACE.lon}&current=temperature_2m,precipitation,rain,weather_code,cloud_cover,wind_speed_10m&daily=sunrise,sunset&timezone=Asia%2FKuala_Lumpur&forecast_days=1`;
 const CACHE = "unfinished.weather.v1", EVERY = 10 * 60 * 1000;
+const NO_FOG_NEAR = 1e5, NO_FOG_FAR = 2e5;      // 霧的起點／終點推到非常遠＝等於沒有霧
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -144,7 +147,7 @@ export function createWeatherFx(o) {
   startWeather();
   const { scene, sun, hemi, sky, fog } = o;
   const h0 = hemi.intensity, s0 = sun.intensity, hc0 = hemi.color.clone(), hg0 = hemi.groundColor.clone(), sc0 = sun.color.clone();
-  const fn0 = fog ? fog.near : 0, ff0 = fog ? fog.far : 0;
+  if (fog) { fog.near = NO_FOG_NEAR; fog.far = NO_FOG_FAR; }     // 一開始就關掉距離霧
 
   const skyG = new THREE.Group(); skyG.frustumCulled = false; scene.add(skyG);   // 跟著鏡頭走
   const U = {
@@ -178,7 +181,7 @@ export function createWeatherFx(o) {
 
   function update(dt, cam, inside) {
     dt = clamp(dt || 0.016, 0, 0.1);
-    const T = target(), k = first ? 1 : 1 - Math.exp(-dt * 0.6); first = false;
+    const T = target(), k = first ? 1 - 0 : 1 - Math.exp(-dt * 0.6); first = false;
     for (const key of ["rain", "storm", "fog", "cloud"]) S[key] += (T[key] - S[key]) * k;
     indoor = !!inside;
     skyG.visible = rain.visible = !indoor;
@@ -203,7 +206,7 @@ export function createWeatherFx(o) {
     if (flash > 0.02) { C.tmp.set("#e8f0ff"); C.top.lerp(C.tmp, flash * 0.5); C.hor.lerp(C.tmp, flash * 0.6); }
     U.top.value.copy(C.top); U.hor.value.copy(C.hor);
     if (sky) sky.copy(C.hor);
-    if (fog) { fog.color.copy(C.hor); const th = Math.max(S.rain * 0.55, S.fog); fog.near = fn0 * (1 - 0.75 * th); fog.far = ff0 * (1 - 0.55 * th); }
+    if (fog) { fog.color.copy(C.hor); fog.near = NO_FOG_NEAR; fog.far = NO_FOG_FAR; }     // 顏色照樣跟著天空，但距離固定在很遠＝沒有霧
 
     // 太陽、月亮位置（連續弧線）
     const dayLen = Math.max(60, T.set - T.rise), mm = T.mins < T.rise ? T.mins + 1440 : T.mins;
