@@ -4,6 +4,7 @@ import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collec
 import { firebaseConfig } from "./firebase-config.js";
 import { esc, secs, fmtTime, parseYoutube, parseMp3Source, audioSrc, driveIdOf, driveSources, parseFlip, safeCover } from "./helpers.js";
 import * as game from "./game.js";
+import * as sess from "./sessions.js";
 
 /* ───────────── 設定 ───────────── */
 // 管理員 Gmail。必須與 firestore.rules 裡的 isAdmin() Email 完全相同。
@@ -73,6 +74,8 @@ const run = async (fn, okMsg) => {
 };
 // 提供給 game.js：資料來源（每次呼叫都取最新）、直接開啟某個學習單元、筆記字數規則
 game.init({ db, toast, esc, run, NOTE_MIN, noteLen, goLesson, data: () => ({ lessons, progressMap, notes, categories }) });
+// 上線紀錄（sessions.js）
+sess.init({ db, esc });
 
 /* ───────────── 登入 ───────────── */
 const ua = navigator.userAgent || "";
@@ -105,7 +108,7 @@ $("loginBtn").addEventListener("click", async () => {
     $("loginError").textContent = authErrorText(e);
   }
 });
-const doLogout = async () => { await game.flush().catch(() => {}); signOut(auth); };
+const doLogout = async () => { await sess.stop().catch(() => {}); await game.flush().catch(() => {}); signOut(auth); };
 $("logoutBtn").addEventListener("click", doLogout);
 $("logoutTop").addEventListener("click", doLogout);
 if (auth) getRedirectResult(auth).catch(e => { $("loginError").textContent = authErrorText(e); });
@@ -203,6 +206,7 @@ function loadErrorText(e) {
 }
 function resetState() {
   game.reset();
+  sess.stop();
   closeModal(true); closeReader();
   currentUser = null; isAdmin = false; profile = null; categories = []; lessons = []; progressMap = {}; notes = []; announcements = []; books = []; accessMap = {}; currentCategory = null; currentView = "home";
   $("appShell").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
@@ -210,7 +214,7 @@ function resetState() {
 if (auth) onAuthStateChanged(auth, async user => {
   if (!user) { resetState(); return; }
   currentUser = user;
-  try { await reload(true); $("loginError").textContent = ""; }
+  try { await reload(true); $("loginError").textContent = ""; sess.start(user); }
   catch (e) {
     console.error(e);
     $("appShell").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
@@ -877,6 +881,7 @@ document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll(".admin-pane").forEach(x => x.classList.add("hidden"));
   $("admin-" + b.dataset.adminTab).classList.remove("hidden");
   if (b.dataset.adminTab === "game") game.renderAdmin();
+  if (b.dataset.adminTab === "sessions") sess.renderAdmin();
 });
 // 封面圖片：在瀏覽器內縮小成最長邊 420px 的 JPEG，直接存進 Firestore（免費、不需要 Firebase Storage）
 function fileToCover(file) {

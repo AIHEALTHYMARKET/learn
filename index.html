@@ -81,8 +81,8 @@
       </section>
 
       <section id="view-notes" class="view hidden"><div class="section-intro"><p class="eyebrow">MY KNOWLEDGE</p><h1>我的筆記</h1><p class="muted">集中回顧每一段學習留下的重點。</p></div><div id="allNotes" class="notes-grid"></div></section>
-      <section id="view-admin" class="view hidden"><div class="section-intro"><p class="eyebrow">CONTROL CENTER</p><h1>管理員後台</h1><p class="muted">管理分類、課程內容與排序、審核會員、發布公告、設定每日學習任務與管理遊戲獎勵。</p></div>
-        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button></div>
+      <section id="view-admin" class="view hidden"><div class="section-intro"><p class="eyebrow">CONTROL CENTER</p><h1>管理員後台</h1><p class="muted">管理分類、課程內容與排序、審核會員、發布公告、設定每日學習任務、管理遊戲獎勵與查看學員上線紀錄。</p></div>
+        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button><button class="tab" data-admin-tab="sessions">上線紀錄</button></div>
         <div id="admin-content" class="admin-pane">
           <div class="admin-columns"><div class="panel"><h3>新增分類</h3><form id="categoryForm" class="form-stack"><label>所屬專區<select id="categoryType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>分類名稱<input id="categoryName" required placeholder="例如：新人必修"></label><label>簡介<input id="categoryDesc" placeholder="簡短描述"></label><label class="check-row"><input id="categoryApproval" type="checkbox"> 此分類需要管理員審核</label><button class="btn btn-primary">新增分類</button></form></div>
           <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">視頻課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Dropbox 分享連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），再把整段連結貼上即可（系統會自動轉成可直接播放的網址）。</p><label class="check-row"><input id="lessonDaily" type="checkbox"> 📋 設為每日任務單元（任務官會指派給學員）</label><button class="btn btn-primary">新增學習內容</button></form></div></div>
@@ -125,6 +125,8 @@
             </div>
             <p class="form-hint"><b>分享縮圖說明：</b>LINE／Facebook 等的連結預覽，是由對方伺服器直接讀取網站原始碼，看不到後台上傳的圖片。若要讓連結預覽出現 Logo，請下載 og-image.png 放進網站根目錄（與 index.html 同一層），並把 index.html 裡的 og:image 改成完整網址。</p>
           </div></div></div>
+
+        <div id="admin-sessions" class="admin-pane hidden"><div id="sessionsBody"><div class="empty-state">載入中…</div></div></div>
       </section>
       <footer><div class="foot-brand"><img id="footLogo" class="foot-logo hidden" alt="">UNFINISHED LEARNING HUB</div> <span>LEARN · APPLY · SHARE</span></footer>
     </main>
