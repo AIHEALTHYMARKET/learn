@@ -119,6 +119,19 @@ function mkArm(def) {
   a.rewind = () => { a.pts = a.pts.filter(p => p.s <= a.reach); if (!a.pts.length) a.pts.push({ x: PLAZA.x + Math.cos(a.base) * (RING_OUT - 6), y: PLAZA.y + Math.sin(a.base) * (RING_OUT - 6), s: 0 }); a.pts[a.pts.length - 1].h = undefined; };
   return a;
 }
+// 有向方塊（OBB）：cx,cz＝中心，(ux,uz)＝長軸方向，hx,hz＝半長半寬
+const kbox = (cx, cz, hx, hz) => ({ cx, cz, ux: 1, uz: 0, hx, hz });
+function obbHit(A, B) {
+  const ds = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
+  for (const [ax, az] of ds) {
+    const d = Math.abs((B.cx - A.cx) * ax + (B.cz - A.cz) * az);
+    const ra = A.hx * Math.abs(A.ux * ax + A.uz * az) + A.hz * Math.abs(-A.uz * ax + A.ux * az);
+    const rb = B.hx * Math.abs(B.ux * ax + B.uz * az) + B.hz * Math.abs(-B.uz * ax + B.ux * az);
+    if (d > ra + rb) return false;
+  }
+  return true;
+}
+
 // 點到有向方塊的距離（在方塊裡面＝0）
 function ptBoxDist(x, y, B) {
   const dx = x - B.cx, dz = y - B.cz, lx = dx * B.ux + dz * B.uz, lz = -dx * B.uz + dz * B.ux;
