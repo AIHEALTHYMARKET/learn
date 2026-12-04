@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, getDocs, query, where, orderBy, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { esc, secs, fmtTime, parseYoutube, parseMp3Source, audioSrc, driveIdOf, driveSources, parseFlip, safeCover } from "./helpers.js";
+import { esc, secs, fmtTime, parseYoutube, parseMp3Source, audioSrc, driveIdOf, driveSources, safeCover } from "./helpers.js";
 import * as game from "./game.js";
 import * as sess from "./sessions.js";
 
@@ -38,6 +38,40 @@ function dropboxDirect(raw) {
 const mp3Id = raw => isDropbox(raw) ? dropboxDirect(raw) : parseMp3Source(raw);
 // 播放時：Dropbox 一律再轉一次（舊資料存的若是分享連結也能播）；其他照舊用 audioSrc
 const mp3Src = id => isDropbox(id) ? dropboxDirect(id) : audioSrc(id);
+
+/* ───────────── 閱讀：任何可嵌入的連結 ─────────────
+   接受：一般 https 網址，或整段 <iframe> 嵌入碼；常見網站會自動轉成嵌入網址。
+   FlipHTML5 與其他網址原樣使用，所以舊書不受影響。 */
+function parseEmbed(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/i);
+  if (m) s = m[1].trim();
+  if (s.startsWith("//")) s = "https:" + s;
+  s = s.replace(/&amp;/g, "&");
+  let u;
+  try { u = new URL(s); } catch (_) { return ""; }
+  if (u.protocol !== "https:") return "";
+  const h = u.hostname.replace(/^www\./, "");
+  let id;
+  // YouTube
+  if (h === "youtu.be") { id = u.pathname.slice(1).split("/")[0]; return id ? `https://www.youtube.com/embed/${id}` : ""; }
+  if (h === "youtube.com" || h === "m.youtube.com") {
+    if (u.pathname === "/watch" && (id = u.searchParams.get("v"))) return `https://www.youtube.com/embed/${id}`;
+    if (u.pathname === "/playlist" && (id = u.searchParams.get("list"))) return `https://www.youtube.com/embed/videoseries?list=${id}`;
+    if ((id = u.pathname.match(/^\/shorts\/([^/]+)/)?.[1])) return `https://www.youtube.com/embed/${id}`;
+  }
+  // Vimeo
+  if (h === "vimeo.com" && (id = u.pathname.match(/^\/(\d+)/)?.[1])) return `https://player.vimeo.com/video/${id}`;
+  // Google Drive 檔案（PDF、影片等）
+  if (h === "drive.google.com" && (id = u.pathname.match(/\/file\/d\/([^/]+)/)?.[1])) return `https://drive.google.com/file/d/${id}/preview`;
+  // Google 文件／簡報／試算表
+  if (h === "docs.google.com") {
+    const d = u.pathname.match(/^(\/(?:document|presentation|spreadsheets)\/d\/[^/]+)\/(?:edit|view|pub)?/);
+    if (d && !/\/(preview|embed)/.test(u.pathname)) return `https://docs.google.com${d[1]}/preview`;
+  }
+  return u.toString();
+}
 
 const $ = id => document.getElementById(id);
 const configMissing = !firebaseConfig || Object.values(firebaseConfig).some(v => !v || /YOUR_/.test(String(v)));
@@ -633,7 +667,7 @@ document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (
 document.addEventListener("visibilitychange", () => { if (document.hidden) { snapshotProgress(true); game.flush(); } });
 window.addEventListener("pagehide", () => { snapshotProgress(true); game.flush(); });
 
-/* ───────────── 閱讀（FlipHTML5 電子書） ───────────── */
+/* ───────────── 閱讀（任何可嵌入的連結） ───────────── */
 let readerOpen = false;
 function renderBooks() {
   let html = books.map(b => { const cv = safeCover(b.cover); return `<article class="book-card" data-book="${esc(b.id)}"><div class="book-cover">${cv ? `<img src="${esc(cv)}" alt="${esc(b.title)}" loading="lazy">` : `<div class="book-cover-ph">◫</div>`}${b.requiresApproval ? '<span class="book-lock">審核專區</span>' : ""}</div><h3>${esc(b.title)}</h3><p>${esc(b.description || "")}</p></article>`; }).join("");
@@ -645,7 +679,7 @@ function renderBooks() {
 function openBook(id) {
   const b = books.find(x => x.id === id); if (!b) return;
   if (b.requiresApproval && !isApproved()) { toast("此書需要管理員審核通過"); return; }
-  const url = parseFlip(b.link); if (!url) { toast("這本書的連結無法使用，請管理員重新編輯"); return; }
+  const url = parseEmbed(b.link); if (!url) { toast("這本書的連結無法使用，請管理員重新編輯"); return; }
   $("readerTitle").textContent = b.title;
   $("readerBody").innerHTML = `<iframe src="${esc(url)}" title="${esc(b.title)}" allowfullscreen allow="fullscreen"></iframe>`;
   $("readerModal").classList.remove("hidden"); document.body.classList.add("modal-open"); readerOpen = true;
@@ -813,14 +847,14 @@ async function loadAdmin() {
     const id = btn.dataset.editbook; if (bbox.querySelector(`[data-editform="${id}"]`)) return;
     const b = books.find(x => x.id === id); if (!b) return;
     const row = btn.closest(".admin-item");
-    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>書名<input class="ef-title" required value="${esc(b.title)}"></label><label>簡介<input class="ef-desc" value="${esc(b.description || "")}"></label><label>FlipHTML5 連結<input class="ef-link" required value="${esc(b.link)}"></label><label>更換封面（不選則維持原封面）<input class="ef-file" type="file" accept="image/*"></label><label class="check-row"><input class="ef-appr" type="checkbox" ${b.requiresApproval ? "checked" : ""}> 需要審核會員才能閱讀</label><div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
+    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>書名<input class="ef-title" required value="${esc(b.title)}"></label><label>簡介<input class="ef-desc" value="${esc(b.description || "")}"></label><label>嵌入連結（https 網址或 iframe 嵌入碼）<input class="ef-link" required value="${esc(b.link)}"></label><label>更換封面（不選則維持原封面）<input class="ef-file" type="file" accept="image/*"></label><label class="check-row"><input class="ef-appr" type="checkbox" ${b.requiresApproval ? "checked" : ""}> 需要審核會員才能閱讀</label><div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
     const form = row.nextElementSibling;
     form.querySelector(".ef-cancel").onclick = () => form.remove();
     form.onsubmit = async e => {
       e.preventDefault();
-      const title = form.querySelector(".ef-title").value.trim(), link = parseFlip(form.querySelector(".ef-link").value);
+      const title = form.querySelector(".ef-title").value.trim(), link = parseEmbed(form.querySelector(".ef-link").value);
       if (!title) { toast("請輸入書名"); return; }
-      if (!link) { toast("無法辨識 FlipHTML5 連結：請貼 https://online.fliphtml5.com/... 或嵌入碼"); return; }
+      if (!link) { toast("無法辨識連結：請貼 https 開頭的網址，或完整的 <iframe> 嵌入碼"); return; }
       await run(async () => {
         const f = form.querySelector(".ef-file").files[0];
         const cover = f ? await fileToCover(f) : (b.cover || "");
@@ -906,9 +940,9 @@ $("bookCoverFile").addEventListener("change", async () => {
 });
 $("bookForm").onsubmit = async e => {
   e.preventDefault();
-  const title = $("bookTitle").value.trim(), link = parseFlip($("bookLink").value), url = $("bookCoverUrl").value.trim();
+  const title = $("bookTitle").value.trim(), link = parseEmbed($("bookLink").value), url = $("bookCoverUrl").value.trim();
   if (!title) { toast("請輸入書名"); return; }
-  if (!link) { toast("無法辨識 FlipHTML5 連結：請貼 https://online.fliphtml5.com/... 或嵌入碼"); return; }
+  if (!link) { toast("無法辨識連結：請貼 https 開頭的網址，或完整的 <iframe> 嵌入碼"); return; }
   if (url && !/^https:\/\//i.test(url)) { toast("封面網址必須是 https 開頭"); return; }
   const form = e.target;
   await run(async () => {
