@@ -355,7 +355,7 @@ export function createTown(o) {
   const ac = new AbortController(), sig = { signal: ac.signal };
   const SKYC = new THREE.Color("#a8dcff"), FOGO = new THREE.Fog("#a8dcff", 380, 1100);
   const scene = new THREE.Scene(); scene.background = SKYC; scene.fog = FOGO;
-  const cam = new THREE.PerspectiveCamera(35, 0.6, 3, 3200);
+  const cam = new THREE.PerspectiveCamera(35, 0.6, 3, 9000);
   const hemi = new THREE.HemisphereLight("#d8efff", "#7bbf62", 1.05); scene.add(hemi);
   const sun = new THREE.DirectionalLight("#fff1d6", 1.35); sun.castShadow = true; sun.shadow.mapSize.set(1536, 1536);
   Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 10, far: 800 }); sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.5;
