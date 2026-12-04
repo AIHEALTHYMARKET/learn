@@ -95,23 +95,29 @@ const isGate = w => w.fence && w.horiz && w.cy > 700 && w.x1 > 292 && w.x0 < 348
 // 第 k 對住戶在街道上的位置（每兩對之間有一個圓環）
 const sOfK = k => Math.floor(k / 2) * SEG_LEN + S_FIRST + (k % 2) * PITCH;
 function mkArm(def) {
-  const a = { ...def, pts: [{ x: PLAZA.x + Math.cos(def.base) * (RING_OUT - 6), y: PLAZA.y + Math.sin(def.base) * (RING_OUT - 6), s: 0 }], reach: 0, maxK: -1, active: true, empty: 0 };
-  a.head = s => a.base + a.sg * 0.38 * Math.sin(s / 380);
-  a.ensure = len => { for (let p = a.pts[a.pts.length - 1]; p.s < len; p = a.pts[a.pts.length - 1]) { const th = a.head(p.s); a.pts.push({ x: p.x + Math.cos(th) * 10, y: p.y + Math.sin(th) * 10, s: p.s + 10 }); } };
+  const a = { ...def, pts: [{ x: PLAZA.x + Math.cos(def.base) * (RING_OUT - 6), y: PLAZA.y + Math.sin(def.base) * (RING_OUT - 6), s: 0 }], reach: 0, maxK: -1, active: true, empty: 0, pref: 1 };
+  // 原本的蜿蜒走向（沒有障礙時就照這個走）
+  a.want = s => a.base + a.sg * 0.38 * Math.sin(s / 380);
+  // 預設導航：直接照公式（layoutTown 會換成會閃避障礙的版本）；i＝第幾個點，回傳這個點往下一點的方向
+  a.steer = (arm, i) => arm.want(arm.pts[i].s);
+  a.ensure = len => {
+    for (; ;) {
+      const i = a.pts.length - 1, p = a.pts[i]; if (p.s >= len) break;
+      if (p.h === undefined) p.h = a.steer(a, i);
+      a.pts.push({ x: p.x + Math.cos(p.h) * 10, y: p.y + Math.sin(p.h) * 10, s: p.s + 10 });
+    }
+  };
+  // 街道在 s 處的方向（在相鄰兩點的方向之間內插）
+  a.head = s => {
+    a.ensure(s + 40);
+    const f = clamp(s / 10, 0, a.pts.length - 2.001), i = Math.floor(f), u = f - i, h0 = a.pts[i].h, h1 = a.pts[i + 1].h === undefined ? h0 : a.pts[i + 1].h;
+    let d = h1 - h0; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+    return h0 + d * u;
+  };
   a.at = s => { a.ensure(s + 20); const f = clamp(s / 10, 0, a.pts.length - 1.001), i = Math.floor(f), u = f - i, p = a.pts[i], q = a.pts[i + 1]; return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u }; };
+  // 把還沒有使用的路段（超過 reach 的部分）丟掉，之後依照最新的場地狀況重新鋪
+  a.rewind = () => { a.pts = a.pts.filter(p => p.s <= a.reach); if (!a.pts.length) a.pts.push({ x: PLAZA.x + Math.cos(a.base) * (RING_OUT - 6), y: PLAZA.y + Math.sin(a.base) * (RING_OUT - 6), s: 0 }); a.pts[a.pts.length - 1].h = undefined; };
   return a;
-}
-// 有向方塊（OBB）：cx,cz＝中心，(ux,uz)＝長軸方向，hx,hz＝半長半寬
-const kbox = (cx, cz, hx, hz) => ({ cx, cz, ux: 1, uz: 0, hx, hz });
-function obbHit(A, B) {
-  const ds = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
-  for (const [ax, az] of ds) {
-    const d = Math.abs((B.cx - A.cx) * ax + (B.cz - A.cz) * az);
-    const ra = A.hx * Math.abs(A.ux * ax + A.uz * az) + A.hz * Math.abs(-A.uz * ax + A.ux * az);
-    const rb = B.hx * Math.abs(B.ux * ax + B.uz * az) + B.hz * Math.abs(-B.uz * ax + B.ux * az);
-    if (d > ra + rb) return false;
-  }
-  return true;
 }
 // 點到有向方塊的距離（在方塊裡面＝0）
 function ptBoxDist(x, y, B) {
@@ -141,10 +147,52 @@ function mkLot(a, k, side) {
   L.box = { cx: L.cx, cz: L.cz, ux: L.cs, uz: -L.sn, hx: LOT_HALF + 8, hz: ZMAX / 2 + 4 };
   return L;
 }
+
 /* 把 n 戶住戶分配到四條街：每一輪（第 k 對）依序走過南、東、西、北，各街兩側各放一戶。
-   遇到場館、別條街或別戶庭院就跳過；連續兩對都放不下，這條街就停止延伸。 */
+   街道由圓環往外一步步鋪設，遇到場館、別條街或別戶庭院會「轉彎繞開」，繞過後繼續往外延伸；
+   只有繞不開時，這條街才會停止，剩下的住戶會繼續分配到其他方向。 */
 function layoutTown(n) {
   const arms = ARM_DEFS.map(mkArm), KEEP = keepBoxes(), placed = [], lots = new Array(n).fill(null);
+  const RATE = 0.06;                                   // 每 10 單位最多轉 0.06 弧度（彎道半徑約 167）
+  const LOOK = 30;                                     // 往前看 30 步（300 單位）
+  const OFFS = [0.12, 0.25, 0.4, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0];   // 繞開時嘗試偏轉的角度（由小到大）
+  const nrm = x => { while (x > Math.PI) x -= 2 * Math.PI; while (x < -Math.PI) x += 2 * Math.PI; return x; };
+  const stepTo = (h, t) => h + clamp(nrm(t - h), -RATE, RATE);
+
+  // 這個位置（距離廣場 s 路程）放街道會不會撞到東西？
+  const blockedPt = (a, x, y, s) => {
+    for (const B of KEEP) if (ptBoxDist(x, y, B) < EDGE + 16) return true;
+    for (const L of placed) {
+      if (Math.abs(x - L.cx) > 300 || Math.abs(y - L.cz) > 300) continue;
+      if (ptBoxDist(x, y, L.box) < (L.arm === a ? EDGE - 22 : EDGE + 14)) return true;
+    }
+    for (const a2 of arms) {
+      if (a2 === a) continue;
+      for (let j = 0; j < a2.pts.length; j += 3) { const dx = a2.pts[j].x - x, dz = a2.pts[j].y - y; if (dx * dx + dz * dz < 10000) return true; }
+    }
+    for (let j = 0; j < a.pts.length - 25; j += 3) { const dx = a.pts[j].x - x, dz = a.pts[j].y - y; if (dx * dx + dz * dz < 10000) return true; }   // 不要繞回自己的街
+    if (s > 150 && Math.hypot(x - PLAZA.x, y - PLAZA.y) < RING_OUT + EDGE + 20) return true;                                                        // 不要繞回廣場
+    return false;
+  };
+  // 從點 p 以目前方向 h0 出發，一邊朝 tgt 轉彎一邊往前走，沿路都沒撞到東西？
+  const pathClear = (a, p, h0, tgt) => {
+    let h = h0, x = p.x, y = p.y;
+    for (let i = 1; i <= LOOK; i++) { h = stepTo(h, tgt); x += Math.cos(h) * 10; y += Math.sin(h) * 10; if (i % 2 === 0 && blockedPt(a, x, y, p.s + i * 10)) return false; }
+    return true;
+  };
+  arms.forEach(a => {
+    a.steer = (arm, i) => {
+      const p = arm.pts[i], h0 = i > 0 ? arm.pts[i - 1].h : arm.base, d0 = arm.want(p.s);
+      if (pathClear(arm, p, h0, d0)) { return stepTo(h0, d0); }          // 前方沒障礙：照原本的走向
+      for (const o of OFFS) {                                          // 前方有障礙：由小到大試著偏轉，優先沿用上次的轉向（避免左右搖擺）
+        for (const sg of [arm.pref, -arm.pref]) {
+          if (pathClear(arm, p, h0, d0 + sg * o)) { arm.pref = sg; return stepTo(h0, d0 + sg * o); }
+        }
+      }
+      return stepTo(h0, d0);                                           // 實在繞不開：照直走，之後由 corrOK 讓這條街停止
+    };
+  });
+
   const corrOK = (a, s0, s1) => {
     for (let s = s0; s <= s1; s += 20) {
       const p = a.at(s);
@@ -160,6 +208,8 @@ function layoutTown(n) {
       if (a2 === L.arm || a2.reach <= 0) continue;
       for (const p of a2.pts) { if (p.s > a2.reach) break; if (ptBoxDist(p.x, p.y, L.box) < EDGE + 8) return false; }
     }
+    // 自己這條街如果在這裡轉得太急，內側的庭院會蓋到路面，就跳過
+    for (const p of L.arm.pts) { if (Math.abs(p.s - L.s) > 600) continue; if (ptBoxDist(p.x, p.y, L.box) < EDGE - 22) return false; }
     return true;
   };
   let hi = 0, k = 0;
@@ -167,7 +217,11 @@ function layoutTown(n) {
     for (const a of arms) {
       if (!a.active || hi >= n) continue;
       const sp = sOfK(k), tar = sp + LOT_HALF + 240;
-      if (!corrOK(a, a.reach, tar)) { a.active = false; continue; }
+      if (!corrOK(a, a.reach, tar)) {
+        // 先前鋪好但還沒用到的路段，可能被後來蓋的庭院擋住：丟掉重鋪（會自動繞開），還是不行才停止
+        a.rewind();
+        if (!corrOK(a, a.reach, tar)) { a.active = false; continue; }
+      }
       a.reach = Math.max(a.reach, tar);
       let got = 0;
       for (const side of [1, -1]) {
@@ -175,7 +229,7 @@ function layoutTown(n) {
         const L = mkLot(a, k, side);
         if (lotOK(L)) { L.i = hi; lots[hi++] = L; placed.push(L); a.maxK = k; got++; }
       }
-      if (got) a.empty = 0; else if (++a.empty >= 2) a.active = false;
+      if (got) a.empty = 0; else if (++a.empty >= 3) a.active = false;
     }
     k++;
   }
