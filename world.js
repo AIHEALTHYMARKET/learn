@@ -3,7 +3,8 @@
    ・房子：共 16 級（每個獎銜一級），外觀與規格由 houses.js 的 HOUSE 決定；走進去時整個畫面會切換成室內視角。
    ・庭院配置（依房子規格自動排）：前院左＝泳池／噴泉／躺椅，前院右＝中式涼亭／兒童遊樂區／黃金雕像；停車位在房子右側（太大的房子改放前院右下）。
    ・開車：靠近停車位上的車，按「上車開走」就能開著車在戶外跑；按「下車」把車停在原地。
-   ・操作：點地面走路／開車；單指拖曳＝旋轉與俯仰；雙指或滾輪＝縮放。 */
+   ・操作：點地面走路／開車；單指拖曳＝旋轉與俯仰；雙指或滾輪＝縮放。
+   ・【已移除霧氣】FOG 的距離固定在非常遠，遠方永遠看得清楚。 */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { shade, vivid, BREEDS } from "./cat.js";
 import { createWeatherFx } from "./weather.js";
@@ -339,7 +340,7 @@ export function buildCat(L) {
     if (o.kind === "shirt") { b.box("#fff", 2.4, 2.4, 0.8, -2, 15, 4.6, 0, 0, 0.7); b.box("#fff", 2.4, 2.4, 0.8, 2, 15, 4.6, 0, 0, -0.7); for (const y of [8, 11, 14]) b.ball("#fff", 0.5, 0, y, 5.7); }
     if (o.kind === "suit") { b.box("#fff", 4.4, 8, 0.8, 0, 8, 5.3); b.box(c2, 1.6, 6, 0.8, 0, 8, 5.7); b.box(shade(c1, 0.8), 1.8, 6, 1, -3.2, 9, 5.2, 0, 0, 0.2); b.box(shade(c1, 0.8), 1.8, 6, 1, 3.2, 9, 5.2, 0, 0, -0.2); }
     if (o.kind === "dress") { b.cone(c1, 8.4, 8, 0, 3.8, 0); b.tor(c2, 7.4, 0.7, 0, 5.2, 0, Math.PI / 2); b.tor(c2, 4, 0.7, 0, 15.5, 0, Math.PI / 2); }
-    if (o.kind === "hanbok") { b.cone(c1, 8.6, 8.4, 0, 3.6, 0); b.box(c2, 1.6, 7, 0, 7, 5.6, 0, 0, 0); b.box("#fff", 8, 1, 0.8, 0, 14.6, 5); }
+    if (o.kind === "hanbok") { b.cone(c1, 8.6, 8.4, 0, 3.6, 0); b.box(c2, 1.6, 7, 0, 7, 5.6, 0, 0); b.box("#fff", 8, 1, 0.8, 0, 14.6, 5); }
     if (o.kind === "lab") { b.cone(c1, 7.6, 7, 0, 4, 0); b.box(c2, 2, 5, 0.8, -2.8, 12, 5.2, 0, 0, 0.5); b.box(c2, 2, 5, 0.8, 2.8, 12, 5.2, 0, 0, -0.5); }
     if (o.kind === "robe") { b.box(c2, 3, 11, 1, -4.2, 5, 5, 0, 0, 0); b.box(c2, 3, 11, 1, 4.2, 5, 5); b.cone(c1, 8, 6, 0, 4, 0); b.box("#fff", 4, 2, 0.9, 0, 15, 4.8); }
     if (acc === "badge") b.ball("#ffd24a", 1.3, -3.4, 12.6, 5.4);
@@ -639,9 +640,9 @@ export function createWorld(o) {
   catch (e) { o.whereEl.textContent = "此裝置不支援 3D 畫面"; return { start() {}, stop() {}, destroy() {}, refresh() {}, goto() {} }; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const ac = new AbortController(), sig = { signal: ac.signal };
-  const SKY = new THREE.Color("#a8dcff"), FOG = new THREE.Fog("#a8dcff", 460, 1100), INT_BG = new THREE.Color("#1d2536");
+  const SKY = new THREE.Color("#a8dcff"), FOG = new THREE.Fog("#a8dcff", 1e5, 2e5), INT_BG = new THREE.Color("#1d2536");   // 霧的距離推到非常遠＝沒有霧
   const scene = new THREE.Scene(); scene.background = SKY; scene.fog = FOG;
-  const cam = new THREE.PerspectiveCamera(35, 0.6, 4, 2600);
+  const cam = new THREE.PerspectiveCamera(35, 0.6, 4, 6000);
   const hemi = new THREE.HemisphereLight("#d8efff", "#7bbf62", 1.05); scene.add(hemi);
   const sun = new THREE.DirectionalLight("#fff1d6", 1.35); sun.castShadow = true; sun.shadow.mapSize.set(1536, 1536);
   Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, near: 10, far: 700 }); sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.5;
@@ -997,6 +998,7 @@ export function createWorld(o) {
     }
     if (compass) compass.firstElementChild.style.transform = `rotate(${ang}rad)`;
     wxFx.update(dt, cam, !!placeApplied);
+    FOG.near = 1e5; FOG.far = 2e5;                    // 再保險一次：不管天氣怎麼變，霧都不縮短視野
     renderer.render(scene, cam);
   }
 
