@@ -459,6 +459,23 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ───────── 上線紀錄（管理員可看全部；學員只能寫自己的、不能刪除，所以紀錄永久保留） ─────────
+    match /loginSessions/{sid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(["uid","email","name","start","last"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.start is number && request.resource.data.last is number;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(["uid","email","name","start","last"])
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.start == resource.data.start
+        && request.resource.data.last is number
+        && request.resource.data.last >= resource.data.last;
+      allow delete: if isAdmin();
+    }
 
 
     // ───────── 公告 ─────────
