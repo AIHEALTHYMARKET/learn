@@ -19,6 +19,65 @@ const noteLen = s => Array.from(String(s ?? "").replace(/\s/g, "")).length;
 // 想要完全嚴格就改成 0。
 const COMPLETE_TOLERANCE_SEC = 2;
 
+/* ───────────── 直式影片顯示（不需要改 styles.css） ─────────────
+   直式影片（9:16）放在橫式（16:9）的播放框裡會變得很小或被裁掉。
+   這裡注入一段 CSS：當播放器是「直式模式」時，播放框改成 9:16、置中，高度依螢幕自動縮放，
+   讓整支影片完整顯示；全螢幕時也會自動填滿。 */
+(function injectVerticalCss() {
+  if (document.getElementById("vertVideoCss")) return;
+  const st = document.createElement("style");
+  st.id = "vertVideoCss";
+  st.textContent = `
+.modal-card{max-height:94vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.media-frame.yt.vert{aspect-ratio:auto!important;height:auto!important;max-height:none!important;padding:0!important;background:transparent!important}
+.yt-box.vert{width:100%;height:auto}
+.yt-box.vert .yt-stage{position:relative!important;height:min(70vh,680px)!important;width:auto!important;max-width:100%;aspect-ratio:9/16;margin:0 auto;padding:0!important;background:#000;overflow:hidden}
+.yt-box.vert .yt-stage iframe,.yt-box.vert .yt-stage #youtubePlayer{position:absolute!important;top:0;left:0;right:0;bottom:0;width:100%!important;height:100%!important;border:0}
+.yt-box.vert .yt-shield{position:absolute!important;top:0;left:0;right:0;bottom:0}
+.yt-box.vert:fullscreen{display:flex;flex-direction:column;background:#000;width:100vw;height:100vh}
+.yt-box.vert:fullscreen .yt-stage{height:auto!important;flex:1 1 auto;min-height:0;max-height:none;align-self:center}
+.yt-box.vert:-webkit-full-screen{display:flex;flex-direction:column;background:#000;width:100vw;height:100vh}
+.yt-box.vert:-webkit-full-screen .yt-stage{height:auto!important;flex:1 1 auto;min-height:0;max-height:none;align-self:center}
+.yt-orient{font-size:11px;white-space:nowrap;width:auto!important;padding-left:8px!important;padding-right:8px!important}
+`;
+  document.head.appendChild(st);
+})();
+// 偏好：h＝橫式、v＝直式；其他＝自動
+const ORIENT_KEY = id => "ytOrient." + id;
+const getOrientPref = id => { try { const v = localStorage.getItem(ORIENT_KEY(id)); return v === "h" || v === "v" ? v : ""; } catch (_) { return ""; } };
+const setOrientPref = (id, v) => { try { localStorage.setItem(ORIENT_KEY(id), v); } catch (_) { /* 忽略 */ } };
+// 用 YouTube 縮圖判斷是否為直式：直式影片的縮圖左右兩側會是黑邊。失敗（跨網域、逾時）就回傳 null。
+function detectVertical(videoId) {
+  return new Promise(resolve => {
+    let settled = false;
+    const done = v => { if (!settled) { settled = true; resolve(v); } };
+    const timer = setTimeout(() => done(null), 4000);
+    try {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) { clearTimeout(timer); done(null); return; }
+          const c = document.createElement("canvas"); c.width = w; c.height = h;
+          const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+          const sideW = Math.max(2, Math.floor(w * 0.12)), cx = Math.floor(w * 0.35), cw = Math.floor(w * 0.3);
+          const mean = (x, wid) => {
+            const d = g.getImageData(x, Math.floor(h * 0.1), wid, Math.floor(h * 0.8)).data; let s = 0, n = 0;
+            for (let i = 0; i < d.length; i += 16) { s += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; n++; }
+            return n ? s / n : 0;
+          };
+          const left = mean(0, sideW), right = mean(w - sideW, sideW), center = mean(cx, cw);
+          clearTimeout(timer);
+          done(left < 14 && right < 14 && center > 22);
+        } catch (_) { clearTimeout(timer); done(null); }
+      };
+      img.onerror = () => { clearTimeout(timer); done(null); };
+      img.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+    } catch (_) { clearTimeout(timer); done(null); }
+  });
+}
+
 /* ───────────── Dropbox 音檔連結 ─────────────
    Dropbox 的分享連結（…?dl=0）是網頁，不能直接給 <audio> 播放。
    這裡把它轉成直連網址：網域換成 dl.dropboxusercontent.com，並改成 raw=1。
@@ -461,7 +520,8 @@ function openLesson(id) {
   if (isMp3) setupAudio(p); else setupYoutube(l, p);
 }
 // 自製 YouTube 播放介面：隱藏 YouTube 標題列／標誌，並用透明遮罩擋住點擊與右鍵
-const ytBoxHtml = () => `<div class="yt-box" id="ytBox"><div class="yt-stage"><div id="youtubePlayer"></div><div class="yt-shield idle" id="ytShield"><span class="yt-bigplay">▶</span></div></div><div class="yt-controls"><button type="button" id="ytPlay" class="yt-btn" aria-label="播放／暫停">▶</button><span id="ytTime" class="yt-time">0:00 / 0:00</span><input id="ytSeek" class="yt-seek" type="range" min="0" max="1000" value="0" aria-label="播放位置"><select id="ytRate" class="yt-rate" aria-label="播放速度"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select><button type="button" id="ytFull" class="yt-btn" aria-label="全螢幕">⛶</button></div></div>`;
+// 多了一顆「直式／橫式」切換鈕：直式影片會改用 9:16 的播放框，完整顯示整支影片
+const ytBoxHtml = () => `<div class="yt-box" id="ytBox"><div class="yt-stage"><div id="youtubePlayer"></div><div class="yt-shield idle" id="ytShield"><span class="yt-bigplay">▶</span></div></div><div class="yt-controls"><button type="button" id="ytPlay" class="yt-btn" aria-label="播放／暫停">▶</button><span id="ytTime" class="yt-time">0:00 / 0:00</span><input id="ytSeek" class="yt-seek" type="range" min="0" max="1000" value="0" aria-label="播放位置"><select id="ytRate" class="yt-rate" aria-label="播放速度"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select><button type="button" id="ytOrient" class="yt-btn yt-orient" aria-label="切換直式／橫式畫面" title="切換直式／橫式畫面">▯ 直式</button><button type="button" id="ytFull" class="yt-btn" aria-label="全螢幕">⛶</button></div></div>`;
 function showMediaError(msg) { const e = $("mediaError"); if (e) { e.textContent = msg; e.classList.remove("hidden"); } toast(msg); }
 
 // 目前播放位置與總長度（MP3 或 YouTube）
@@ -580,10 +640,28 @@ function setupYoutube(l, p) {
   const videoId = parseYoutube(l.mediaId);
   if (!videoId) { showMediaError("這個課程的 YouTube 連結無法辨識，請管理員重新新增。"); return; }
   const start = !p.completed && p.position > 3 ? Math.floor(p.position) : 0;
-  const box = $("ytBox"), shield = $("ytShield"), playBtn = $("ytPlay"), seek = $("ytSeek"), timeEl = $("ytTime"), rate = $("ytRate"), full = $("ytFull");
+  const box = $("ytBox"), shield = $("ytShield"), playBtn = $("ytPlay"), seek = $("ytSeek"), timeEl = $("ytTime"), rate = $("ytRate"), full = $("ytFull"), orientBtn = $("ytOrient");
   let state = -1, tries = 0, dragging = false, everPlayed = false;
   const stopTicker = () => { if (ytTimer) { clearInterval(ytTimer); ytTimer = null; } };
   const setShield = cls => { shield.className = "yt-shield " + cls; };
+
+  // ── 直式／橫式：管理員指定 > 學員自己切換過的偏好 > 自動偵測 > 預設橫式 ──
+  let isVert = false;
+  const applyOrient = v => {
+    isVert = !!v;
+    box.classList.toggle("vert", isVert);
+    $("mediaFrame")?.classList.toggle("vert", isVert);
+    if (orientBtn) orientBtn.textContent = isVert ? "▭ 橫式" : "▯ 直式";
+  };
+  const adminOrient = l.orient === "v" || l.orient === "h" ? l.orient : "";
+  const userOrient = getOrientPref(l.id);
+  const explicit = userOrient || adminOrient;
+  applyOrient(explicit === "v");
+  if (!explicit) {
+    detectVertical(videoId).then(v => { if (v && activeLesson?.id === l.id && !getOrientPref(l.id)) applyOrient(true); });
+  }
+  orientBtn?.addEventListener("click", () => { const next = !isVert; applyOrient(next); setOrientPref(l.id, next ? "v" : "h"); });
+
   const paintTime = () => {
     const m = currentMedia(); if (!m || !isFinite(m.dur) || m.dur <= 0) return;
     if (!dragging) seek.value = Math.round(m.pos / m.dur * 1000);
@@ -726,11 +804,18 @@ function refreshCategoryOptions() {
   const type = $("lessonType").value, list = categories.filter(c => c.type === type);
   $("lessonCategory").innerHTML = list.length ? list.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("") : `<option value="">（請先在左邊新增此專區的分類）</option>`;
 }
+// 影片方向選單（新增／編輯課程共用）：自動＝系統偵測；也可手動指定直式或橫式
+const orientSelectHtml = (cls, val) => `<label>影片方向<select class="${cls}"><option value="auto"${val !== "v" && val !== "h" ? " selected" : ""}>自動偵測（建議）</option><option value="h"${val === "h" ? " selected" : ""}>橫式 16:9</option><option value="v"${val === "v" ? " selected" : ""}>直式 9:16</option></select></label>`;
+// 在「新增學習內容」表單裡加上方向選單（只有視頻課程會顯示）
+if ($("lessonDaily") && !$("lessonOrient")) {
+  $("lessonDaily").closest("label")?.insertAdjacentHTML("beforebegin", `<label id="lessonOrientWrap" class="hidden">影片方向<select id="lessonOrient"><option value="auto" selected>自動偵測（建議）</option><option value="h">橫式 16:9</option><option value="v">直式 9:16</option></select></label>`);
+}
 function applyLessonTypeUI() {
   const nut = $("lessonType").value === "nutrition";
   $("mediaLabelText").textContent = nut ? "YouTube 影片連結" : "MP3 來源（Dropbox 分享連結，或 https 直連網址，或倉庫內路徑；也相容舊的 Google Drive 連結）";
   $("lessonMedia").placeholder = nut ? "貼上 YouTube 網址或 11 碼影片 ID" : "例如 Dropbox 分享連結，或 audio/lesson1.mp3";
-  $("mediaHint").textContent = nut ? "使用可嵌入播放的 YouTube 影片。私人影片無法播放。" : "在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），把整段連結貼上即可，系統會自動轉成可直接播放的網址。也可把 MP3 放進 GitHub 倉庫的 audio 資料夾，填 audio/檔名.mp3。";
+  $("mediaHint").textContent = nut ? "使用可嵌入播放的 YouTube 影片。私人影片無法播放。直式影片（Shorts）請把「影片方向」選為直式，或維持自動偵測。" : "在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），把整段連結貼上即可，系統會自動轉成可直接播放的網址。也可把 MP3 放進 GitHub 倉庫的 audio 資料夾，填 audio/檔名.mp3。";
+  $("lessonOrientWrap")?.classList.toggle("hidden", !nut);
   refreshCategoryOptions();
 }
 $("lessonType").onchange = applyLessonTypeUI;
@@ -753,13 +838,15 @@ $("lessonForm").onsubmit = async e => {
   const mediaId = type === "mp3" ? mp3Id(raw) : parseYoutube(raw);
   if (!mediaId) { toast(type === "mp3" ? "無法辨識 MP3 來源：請貼 Dropbox 分享連結，或 https 開頭的 MP3 網址，或 audio/檔名.mp3" : "無法辨識 YouTube 連結：請貼完整影片網址或 11 碼影片 ID"); return; }
   const form = e.target;
+  const data = { type, categoryId, title, description: $("lessonDesc").value.trim(), mediaId, dailyTask: !!$("lessonDaily")?.checked, createdAt: serverTimestamp() };
+  if (type === "nutrition") { const o = $("lessonOrient")?.value; if (o === "v" || o === "h") data.orient = o; }
   await run(async () => {
-    await addDoc(collection(db, "lessons"), { type, categoryId, title, description: $("lessonDesc").value.trim(), mediaId, dailyTask: !!$("lessonDaily")?.checked, createdAt: serverTimestamp() });
+    await addDoc(collection(db, "lessons"), data);
     form.reset(); applyLessonTypeUI(); await reload(false);
   }, "學習內容已新增");
 };
 const moveBtns = (kind, id, i, n) => `<button class="mini-btn" data-move="${kind}:${esc(id)}:-1" ${i === 0 ? "disabled" : ""} title="上移" aria-label="上移">↑</button><button class="mini-btn" data-move="${kind}:${esc(id)}:1" ${i === n - 1 ? "disabled" : ""} title="下移" aria-label="下移">↓</button>`;
-const adminLessonRow = (l, i, n) => `<div class="admin-item" style="padding-left:25px"><div><b>${esc(l.title)}</b><small>${l.type === "mp3" ? "MP3" : "YouTube"}${l.dailyTask ? " · 📋 每日任務" : ""}</small></div><div class="admin-actions">${i == null ? "" : moveBtns("lesson", l.id, i, n)}<button class="mini-btn" data-daily="${esc(l.id)}">${l.dailyTask ? "取消每日任務" : "設為每日任務"}</button><button class="mini-btn" data-editlesson="${esc(l.id)}">編輯</button><button class="mini-btn danger" data-dellesson="${esc(l.id)}">刪除內容</button></div></div>`;
+const adminLessonRow = (l, i, n) => `<div class="admin-item" style="padding-left:25px"><div><b>${esc(l.title)}</b><small>${l.type === "mp3" ? "MP3" : "YouTube" + (l.orient === "v" ? " · 直式" : l.orient === "h" ? " · 橫式" : "")}${l.dailyTask ? " · 📋 每日任務" : ""}</small></div><div class="admin-actions">${i == null ? "" : moveBtns("lesson", l.id, i, n)}<button class="mini-btn" data-daily="${esc(l.id)}">${l.dailyTask ? "取消每日任務" : "設為每日任務"}</button><button class="mini-btn" data-editlesson="${esc(l.id)}">編輯</button><button class="mini-btn danger" data-dellesson="${esc(l.id)}">刪除內容</button></div></div>`;
 // 把同一專區的分類（或同一分類內的課程）依目前順序重新編號，交換位置後一次寫入
 async function moveItem(kind, id, dir) {
   const item = (kind === "category" ? categories : lessons).find(x => x.id === id); if (!item) return;
@@ -823,7 +910,7 @@ async function loadAdmin() {
     const l = lessons.find(x => x.id === id); if (!l) return;
     const cur = l.type === "mp3" ? (!isDropbox(l.mediaId) && driveIdOf(l.mediaId) ? `https://drive.google.com/file/d/${l.mediaId}/view` : l.mediaId) : `https://youtu.be/${l.mediaId}`;
     const row = btn.closest(".admin-item");
-    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>內容標題<input class="ef-title" required value="${esc(l.title)}"></label><label>內容說明<input class="ef-desc" value="${esc(l.description || "")}"></label><label>${l.type === "mp3" ? "MP3 來源連結（Dropbox 分享連結即可）" : "YouTube 連結"}<input class="ef-media" required value="${esc(cur)}"></label><div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
+    row.insertAdjacentHTML("afterend", `<form class="form-stack edit-form" data-editform="${esc(id)}"><label>內容標題<input class="ef-title" required value="${esc(l.title)}"></label><label>內容說明<input class="ef-desc" value="${esc(l.description || "")}"></label><label>${l.type === "mp3" ? "MP3 來源連結（Dropbox 分享連結即可）" : "YouTube 連結"}<input class="ef-media" required value="${esc(cur)}"></label>${l.type === "nutrition" ? orientSelectHtml("ef-orient", l.orient) : ""}<div class="edit-actions"><button class="btn btn-primary btn-small">儲存</button><button type="button" class="btn btn-ghost btn-small ef-cancel">取消</button></div></form>`);
     const form = row.nextElementSibling;
     form.querySelector(".ef-cancel").onclick = () => form.remove();
     form.onsubmit = async e => {
@@ -832,7 +919,10 @@ async function loadAdmin() {
       const mediaId = l.type === "mp3" ? mp3Id(raw) : parseYoutube(raw);
       if (!title) { toast("請輸入標題"); return; }
       if (!mediaId) { toast(l.type === "mp3" ? "無法辨識 MP3 來源" : "無法辨識 YouTube 連結"); return; }
-      await run(async () => { await updateDoc(doc(db, "lessons", id), { title, description: form.querySelector(".ef-desc").value.trim(), mediaId }); await reload(false); }, "已更新");
+      const patch = { title, description: form.querySelector(".ef-desc").value.trim(), mediaId };
+      const oSel = form.querySelector(".ef-orient");
+      if (oSel) patch.orient = oSel.value === "v" || oSel.value === "h" ? oSel.value : "auto";
+      await run(async () => { await updateDoc(doc(db, "lessons", id), patch); await reload(false); }, "已更新");
     };
   });
 
