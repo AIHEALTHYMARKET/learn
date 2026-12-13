@@ -247,7 +247,8 @@ async function loadAll() {
   notes = n.docs.map(d => ({ id: d.id, ...d.data() }));
   announcements = a.docs.map(d => ({ id: d.id, ...d.data() }));
   // 遊戲資料：失敗（例如 Rules 尚未更新）不影響其他功能
-  await game.load(currentUser, isAdmin).catch(e => console.warn("遊戲載入失敗", e.code || e.message));
+    await game.load(currentUser, isAdmin).catch(e => console.warn("遊戲載入失敗", e.code || e.message));
+  await mergeCinemaWatch().catch(e => console.warn("電影院進度帶入失敗", e.code || e.message));
 }
 
 function renderShell(reset) {
@@ -560,6 +561,19 @@ async function saveProgress(id, patch) {
   catch (e) { console.error("進度儲存失敗", e); }
 }
 // 只有在「實際看過的範圍涵蓋整個檔案」時才會被呼叫（snapshotProgress 內判斷）
+async function mergeCinemaWatch() {
+  const W = typeof game.cinemaWatches === "function" ? game.cinemaWatches() : {};
+  for (const l of lessons) {
+    if (!l.showId || l.type !== "nutrition") continue;
+    const w = W[l.showId]; if (!w || !w.watched || !(w.dur > 0)) continue;
+    const p = progressFor(l.id); if (p.completed) continue;
+    const mine = parseRanges(p.watched), merged = mergeRanges([...mine, ...parseRanges(w.watched)]);
+    const have = coveredSec(mine), now = coveredSec(merged);
+    if (now - have < 1) continue;
+    const dur = Number(p.dur) > 0 ? Number(p.dur) : w.dur, done = now >= dur - COMPLETE_TOLERANCE_SEC;
+    await saveProgress(l.id, { percent: done ? 100 : Math.min(99, Math.floor(now / dur * 100)), completed: done, position: done ? 0 : Math.floor(p.position || 0), watched: serializeRanges(merged), dur: Math.floor(dur) });
+  }
+}
 function completeLesson(id) {
   if (!id) return;
   const patch = { position: 0, percent: 100, completed: true };
