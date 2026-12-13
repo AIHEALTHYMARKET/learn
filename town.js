@@ -21,7 +21,7 @@
    ・靠近的住戶才會建立 3D 模型，走遠會釋放，住戶多也不卡。 */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { shade, vivid } from "./cat.js";
-import { Bld, MAT, MATG, buildCat, MODEL, GY, buildMap, plantMesh, stageOf, PLANTS, PLANT_BY, CAR_BY } from "./world.js";
+import { Bld, MAT, MATG, driveCar, buildCat, MODEL, GY, buildMap, plantMesh, stageOf, PLANTS, PLANT_BY, CAR_BY } from "./world.js";
 import { HOUSE, houseExterior } from "./houses.js";
 import { createCourt, COURT } from "./court.js";
 import { createFruity, HALL } from "./fruity.js";
@@ -1017,7 +1017,7 @@ for (const a of arms) {
     lastBeat = performance.now();
     if (inHome) { const t0 = home.out; o.report({ x: t0.x, y: t0.y, tx: t0.x, ty: t0.y, yaw, mode: "away", seat: 0, cs: csNow() }); return; }
     if (drv) {
-      const a = drv.target ? drv.target : { x: drv.x + Math.sin(drv.h) * (drv.v * 1.2 + 8), y: drv.y + Math.cos(drv.h) * (drv.v * 1.2 + 8) };
+      const a = drv.target ? drv.wp || drv.target : { x: drv.x + Math.sin(drv.h) * (drv.v * 1.2 + 8), y: drv.y + Math.cos(drv.h) * (drv.v * 1.2 + 8) };
       o.report({ x: drv.x, y: drv.y, tx: a.x, ty: a.y, yaw: drv.h, mode: "drive", seat: 0, cs: { i: drv.c.idx } });
     } else if (fs) o.report({ x: pos.x, y: pos.y, tx: fs.spot.wx, ty: fs.spot.wy, yaw, mode: "fish", seat: 0, cs: csNow() });
     else { const tg = path.length ? path[path.length - 1] : pos; o.report({ x: pos.x, y: pos.y, tx: tg.x, ty: tg.y, yaw, mode: sitting ? "sit" : "idle", seat: sitting ? sitting.seat : 0, cs: csNow() }); }
@@ -1043,25 +1043,7 @@ for (const a of arms) {
   }
   function driveStep(dt, t) {
     const D = drv, id = D.c.id, heli = id === "car_heli", sp = DRV[id] || DRV.def, maxV = sp.v;
-    let want = 0;
-    if (D.target) {
-      const dx = D.target.x - D.x, dz = D.target.y - D.y, dist = Math.hypot(dx, dz);
-      if (dist < 6) D.target = null;
-      else {
-        let da = Math.atan2(dx, dz) - D.h; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
-        const rate = sp.t * (0.35 + 0.65 * Math.min(1, D.v / maxV)); D.h += Math.sign(da) * Math.min(Math.abs(da), rate * dt);
-        want = Math.abs(da) < 0.9 ? maxV : maxV * 0.25; if (dist < 40) want = Math.min(want, Math.max(25, dist * 1.6));
-      }
-    }
-    if (heli) { const up = D.target || D.v > 8; D.lift += ((up ? 22 : 0) - D.lift) * Math.min(1, dt * 3); if (D.lift < 10) want = 0; }
-    D.v += clamp(want - D.v, -240 * dt, 160 * dt);
-    if (D.v > 0.5) {
-      const nx = D.x + Math.sin(D.h) * D.v * dt, nz = D.y + Math.cos(D.h) * D.v * dt;
-      if (!carBlocked(nx, nz, heli)) { D.x = nx; D.y = nz; }
-      else if (!carBlocked(nx, D.y, heli)) { D.x = nx; D.v *= 0.7; }
-      else if (!carBlocked(D.x, nz, heli)) { D.y = nz; D.v *= 0.7; }
-      else { D.v = 0; D.target = null; }
-    }
+    driveCar(D, dt, sp, heli, (x, y) => carBlocked(x, y, heli));
     pos.x = D.x; pos.y = D.y;
     const bump = D.v > 5 ? Math.sin(t / 55) * 0.3 * (D.v / maxV) : 0, e = elev(D.x, D.y);
     D.c.node.position.set(D.x, e + D.lift + bump, D.y); D.c.node.rotation.y = D.h - Math.PI / 2;
@@ -1419,56 +1401,4 @@ for (const a of arms) {
     if (o.spawn === "meeting") sp = { x: PLAZA.x, y: PLAZA.y + 70 };
     else if (o.spawn === "lake") sp = { x: fishSpots[0].sx, y: fishSpots[0].sy };
     else if (o.spawn === "court") sp = { x: COURT.cx - 110, y: COURT.cz + 3 };
-    else if (o.spawn === "fruity") sp = { x: HALL.cx, y: HALL.cz + HALL.d / 2 + 30 };
-    else if (o.spawn === "cinema") sp = { x: CIN_STAND.x, y: CIN_STAND.y };
-    else if (o.spawn === "snake") sp = { x: SNK_STAND.x, y: SNK_STAND.y };
-    else if (o.spawn === "hoops") sp = { x: HOOP_MACH[0].sx, y: HOOP_MACH[0].sy };
-    else if (o.spawn === "npc") sp = { x: NPC_STAND.x, y: NPC_STAND.y };
-    else if (o.spawn === "garden" && plotObs[0]) sp = { x: plotObs[0].sx, y: plotObs[0].sy };
-    else if (o.spawn === "car" && myCar()) sp = standNear(myCar());
-    else sp = { x: doorOb.sx, y: doorOb.sy };
-    pos = { x: sp.x, y: sp.y }; yaw = 0;
-  }
-  manageLots(0, 99);
-  const api = {
-    start() { if (!raf) { last = 0; lastBeat = 0; raf = requestAnimationFrame(frame); } if (music) music.resume(); if (chat) chat.resume(); },
-    stop() { cancelAnimationFrame(raf); raf = 0; if (music) music.suspend(); if (chat) chat.suspend(); },
-    beat() { report(); },
-    destroy() {
-      cancelAnimationFrame(raf); raf = 0; clearTimeout(venueT); ac.abort(); wxFx.destroy(); lamps.destroy();
-      if (court) { court.destroy(); court = null; } if (courtG) scene.remove(courtG); o.pickle?.destroy?.();
-      if (fruity) { fruity.destroy(); fruity = null; } if (fruG) scene.remove(fruG);
-      if (npc) { npc.destroy(); npc = null; } if (npcG) scene.remove(npcG);
-      if (cinema) { cinema.destroy(); cinema = null; } if (cinG) scene.remove(cinG);
-      if (snake) { snake.destroy(); snake = null; } if (snkG) scene.remove(snkG);
-      if (hoops) { hoops.destroy(); hoops = null; } if (hoopG) scene.remove(hoopG);
-      if (music) { music.destroy(); music = null; }
-      if (chat) { chat.destroy(); chat = null; }
-      if (meeting) { meeting.destroy(); meeting = null; }
-      peers.forEach(e => { if (e.rig) { scene.remove(e.rig.root); free3(e.rig.root); } removeCar(e); if (e.rod) { scene.remove(e.rod); freeRod(e.rod); } e.el.remove(); }); peers.clear();
-      fx.forEach(f => { scene.remove(f.m); free3(f.m); }); fx = [];
-      if (myRod) { scene.remove(myRod); freeRod(myRod); }
-      houseLabels.forEach(l => l.el.remove()); myEl?.remove(); if (myRig) free3(myRig.root);
-      if (home) { scene.remove(home.g); dispose(home.g); }
-      lots.forEach(unloadLot); if (worldG) dispose(worldG); wtex.dispose(); ltex.dispose(); waterMat.dispose(); lakeMat.dispose(); renderer.dispose();
-    },
-    refresh() { if (o.houseVer() !== hv) build(); else refreshGarden(); prompt(); },
-    goto(name) {
-      if (court && court.playing()) { o.note("比賽中，請先按「離開」"); return; }
-      if (inHome) { exitHome(() => api.goto(name)); return; }
-      if (drv) { if (!drv.exit) { drv.target = carSpotFor(name); report(); } return; }
-      if (name === "meeting") walkTo(PLAZA.x, PLAZA.y + 70);
-      else if (name === "lake") walkTo(fishSpots[0].sx, fishSpots[0].sy);
-      else if (name === "court") walkTo(COURT.cx - 92, COURT.cz + 3);
-      else if (name === "fruity") walkTo(HALL.cx, HALL.cz + HALL.d / 2 + 30);
-      else if (name === "cinema") walkTo(CIN_STAND.x, CIN_STAND.y);
-      else if (name === "snake") walkTo(SNK_STAND.x, SNK_STAND.y);
-      else if (name === "hoops") walkTo(HOOP_MACH[0].sx, HOOP_MACH[0].sy);
-      else if (name === "npc") walkTo(NPC_STAND.x, NPC_STAND.y);
-      else if (name === "garden" && plotObs[0]) walkTo(plotObs[0].sx, plotObs[0].sy);
-      else if (name === "car" && myCar()) { const p = standNear(myCar()); walkTo(p.x, p.y); }
-      else walkTo(doorOb.sx, doorOb.sy);
-    }
-  };
-  return api;
-}
+    else if (o.spawn === "fruity") sp = { x: HALL.cx, y: HALL.cz + 
