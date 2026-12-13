@@ -381,6 +381,7 @@ export function createTown(o) {
   let H = [], Hmap = new Map(), hv = "", grid = null, GWc = 0, GHc = 0, worldG = null, anims = [], lakeAnims = [], markers = [], seats = [], inter = [], doorOb = null, screenOb = null, stallOb = null, houseLabels = [], pavMat = null, pavO = 0.95;
   let lots = [], carObjs = [], fishSpots = [], lotPick = [];
   let plotObs = [], gs = "";                                  // 自己庭院的花圃互動點、花園狀態簽章
+  let autoSpawn = null;   // 最近一次自動放置的位置
   let pos = { x: PLAZA.x, y: PLAZA.y + 70 }, path = [], yaw = 0, sitting = null, pendingSit = null, near = null, raf = 0, last = 0, areaName = "", lastBeat = 0, wasMoving = false, lastOcc = "", cw = 0, ch = 0, frameN = 0;
   let ang = 0, angT = 0, Z = 1, Zt = 1, pit = P0, pitT = P0, drag = null, pinch = null;
   let wasFpv = false, fpSaveZ = 1;                            // 電影院第一人稱：坐下前的縮放倍率（起身時還原）
@@ -833,6 +834,8 @@ for (const a of arms) {
     solids.forEach(markAA);
     inter = [doorOb, ...seats, screenOb, ...fishSpots, stallOb, ...plotObs, ...slotObs, ...mineCars.map(cc => cc.ob), court && court.ob, fruity && fruity.ob, npc && npc.ob, cinema && cinema.ob, ...(cinema ? cinema.seats : []), snake && snake.ob, ...(hoops ? hoops.obs : [])].filter(Boolean);
     if (!doorOb) doorOb = { home: 1, sx: PLAZA.x, sy: PLAZA.y + 70, fx: PLAZA.x, fz: PLAZA.y + 70 };
+    // 其他住戶的資料載入後房子會重新排位：還沒移動過的話，跟著自己的家走
+    if (autoSpawn && pos.x === autoSpawn.x && pos.y === autoSpawn.y && !path.length && !drv && !inHome && !sitting && !fs) { autoSpawn = spawnPoint(); pos = { ...autoSpawn }; report(); }
     if (!drv && !inHome && blocked(pos.x, pos.y)) pos = { x: doorOb.sx, y: doorOb.sy };
     path = []; near = null; prompt();
     { const P0p = inHome ? home.out : pos; for (const l of lots) if (Math.hypot(P0p.x - l.cx, P0p.y - l.cz) < SHOW_R) buildLot(l); }
@@ -1394,9 +1397,8 @@ for (const a of arms) {
     meeting.attach(scene, { x: scx, y: 23.2, z: scz + 1.7, w: 45.5 }, { x: PLAZA.x, y: 44.5, z: PLAZA.y - 48.2, w: 140 });
   }
 
-  myEl = mkLabel(o.myName || "我", "who me");
-  build();
-  {
+  // 出生點：預設是自己家門口
+  function spawnPoint() {
     let sp;
     if (o.spawn === "meeting") sp = { x: PLAZA.x, y: PLAZA.y + 70 };
     else if (o.spawn === "lake") sp = { x: fishSpots[0].sx, y: fishSpots[0].sy };
@@ -1409,8 +1411,12 @@ for (const a of arms) {
     else if (o.spawn === "garden" && plotObs[0]) sp = { x: plotObs[0].sx, y: plotObs[0].sy };
     else if (o.spawn === "car" && myCar()) sp = standNear(myCar());
     else sp = { x: doorOb.sx, y: doorOb.sy };
-    pos = { x: sp.x, y: sp.y }; yaw = 0;
+    return { x: sp.x, y: sp.y };
   }
+
+  myEl = mkLabel(o.myName || "我", "who me");
+  build();
+  autoSpawn = spawnPoint(); pos = { ...autoSpawn }; yaw = 0;
   manageLots(0, 99);
   const api = {
     start() { if (!raf) { last = 0; lastBeat = 0; raf = requestAnimationFrame(frame); } if (music) music.resume(); if (chat) chat.resume(); },
