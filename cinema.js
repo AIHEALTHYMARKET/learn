@@ -1,17 +1,20 @@
 /* ═════════ 皇家電影院（住宅區）═════════
    ・宮殿外觀：金頂角塔、紅色屋頂＋金色圓頂、柱廊、紅地毯台階、門楣上的跑馬燈招牌（顯示現正放映）。
    ・20 個座位（5 排 × 4 位，集中在正中央、無走道），地板由前往後微微升高。
-   ・【新】銀幕＝電影院的寬度：左右一路撐到兩側牆邊（邊緣有金框），16:9。為了放得下這麼大的銀幕，
+   ・銀幕＝電影院的寬度：左右一路撐到兩側牆邊（邊緣有金框），16:9。為了放得下這麼大的銀幕，
      電影院整體加高（HW）。想要矮一點：把 HW 調小，銀幕會依高度自動等比縮小（仍是 16:9、置中）。
    ・走進電影院時，town.js 會切成「室內畫面」：草地、街道、別人的家全部隱藏，外牆、屋頂、柱廊、天花板也隱藏，
      只剩舞台、銀幕、座位與四面內牆；朝向鏡頭的那面牆會自動壓低（像娃娃屋），看得到整個廳。
    ・坐上座位後切換成「第一人稱視角」：天花板與全高內牆出現，播放時周圍場景自動調暗。
-     【新】坐下後一樣可以縮放（雙指／滾輪）：放大＝畫面更大（鏡頭拉近）；縮小＝鏡頭往後拉遠，看到更多。
+     坐下後一樣可以縮放（雙指／滾輪）：放大＝畫面更大（鏡頭拉近）；縮小＝鏡頭往後拉遠，看到更多。
    ・場次由管理員在後台設定（連結＋開始時間）。時間一到，坐在座位上的人畫面會「自動開始播放」，
      中途才入座的人會自動跳到目前的進度（大家看到的畫面同步）。
    ・影片來源：YouTube 連結，或 https 開頭的 .mp4／.webm 直連網址。
+   ・【新】觀看紀錄：學員坐在座位上看 YouTube 場次時，只記錄「連續播放過的區間」（拖動／被校正跳過的不算），
+     透過 api.saveWatch 存到 Firestore；管理員把場次「加入課程分類」後，app.js 會把這些區間帶進課程進度。
    ctx: { api, root, solids, uiRoot, canvas, tagsEl, proxy, addMarker, label, getPos, sitting, walkTo, flash, view, note }
-   api: { shows()→[{id,title,src,start(ms),dur(分鐘,可無)}], now()→校正後的現在時間(ms), reload() }
+   api: { shows()→[{id,title,src,start(ms),dur(分鐘,可無)}], now()→校正後的現在時間(ms), reload(),
+          watched(showId)→已看區間字串 "a-b,c-d"（可無）, saveWatch(showId, 區間字串, 總秒數)（可無） }
    camera(cam, zoom)：zoom＝town.js 目前的縮放倍率（0.5～6）。
    回傳的 venue：給 town.js 的「場館室內模式」使用（範圍、牆、開關）。 */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
@@ -257,12 +260,45 @@ export function createCinema(ctx) {
   ctx.canvas.after(scr); ctx.canvas.after(dim);
   const hb = document.createElement("button"); hb.type = "button"; hb.className = "cin-btn hidden"; ctx.uiRoot.appendChild(hb);
   let pl = null, lastSeat = null, sitT = 0, fpOn = false, seatOb = null, reloadT = 0, btnMode = "", venueOn = false, wasFp = false;
+
+  /* ── 觀看紀錄（只記連續播放過的區間，給「加入課程分類」帶入進度用；只追蹤 YouTube） ── */
+  let wc = null;   // { id, ranges, lastPos, lastAt, dirty, saved, dur }
+  const mergeR = list => { const a = list.slice().sort((x, y) => x[0] - y[0]), o = []; for (const r of a) { const l = o[o.length - 1]; if (l && r[0] <= l[1] + 0.05) l[1] = Math.max(l[1], r[1]); else o.push([r[0], r[1]]); } return o; };
+  const parseR = s => mergeR(String(s || "").split(",").map(p => p.split("-").map(Number)).filter(r => isFinite(r[0]) && isFinite(r[1]) && r[1] > r[0] && r[0] >= 0));
+  const rangesStr = r => r.map(x => x[0].toFixed(1) + "-" + x[1].toFixed(1)).join(",");
+  function flushWatch() {
+    if (!wc || !wc.dirty || !api.saveWatch) return;
+    wc.dirty = false; wc.saved = Date.now();
+    try { api.saveWatch(wc.id, rangesStr(wc.ranges), wc.dur); } catch (_) { /* 忽略 */ }
+  }
+  function trackWatch(ms) {
+    if (!pl || !pl.p || !pl.playing || !api.saveWatch) { if (wc) wc.lastPos = null; return; }
+    if (wc && wc.lastAt && ms - wc.lastAt < 500 && wc.id === pl.id) return;
+    let dur = 0, pos = 0, rate = 1;
+    try { dur = pl.p.getDuration(); pos = pl.p.getCurrentTime(); rate = pl.p.getPlaybackRate ? pl.p.getPlaybackRate() : 1; } catch (_) { return; }
+    if (!(dur > 0) || !isFinite(pos)) return;
+    if (!wc || wc.id !== pl.id) { flushWatch(); wc = { id: pl.id, ranges: parseR(api.watched && api.watched(pl.id)), lastPos: null, lastAt: 0, dirty: false, saved: ms, dur }; }
+    wc.dur = dur;
+    if (wc.lastPos !== null) {
+      const d = pos - wc.lastPos, el = (ms - wc.lastAt) / 1000;
+      if (d > 0 && d <= el * rate * 1.5 + 1) { wc.ranges = mergeR([...wc.ranges, [wc.lastPos, pos]]); wc.dirty = true; }   // 超過合理前進量＝跳段，不算
+    }
+    wc.lastPos = pos; wc.lastAt = ms;
+    if (wc.dirty && ms - wc.saved > 30000) flushWatch();
+  }
+  function endWatch() {   // 播放自然結束：補上最後一小段
+    if (wc && wc.lastPos !== null && wc.dur - wc.lastPos > 0 && wc.dur - wc.lastPos <= 3) { wc.ranges = mergeR([...wc.ranges, [wc.lastPos, wc.dur]]); wc.dirty = true; }
+    if (wc) wc.lastPos = null; flushWatch();
+  }
+
   const expected = (sh, now) => Math.max(0, (now - sh.start) / 1000);
   function stopPlayer() {
+    flushWatch();
     if (!pl) return; pl.dead = true;
     try { if (pl.p && pl.p.destroy) pl.p.destroy(); } catch (_) { /* 忽略 */ }
     try { if (pl.v) { pl.v.pause(); pl.v.removeAttribute("src"); pl.v.load(); } } catch (_) { /* 忽略 */ }
     scr.innerHTML = ""; scr.style.display = "none"; pl = null; hb.classList.add("hidden"); btnMode = "";
+    if (wc) wc.lastPos = null;
   }
   const whenYT = fn => { if (window.YT && window.YT.Player) fn(); else setTimeout(() => whenYT(fn), 400); };
   function startPlayer(sh) {
@@ -275,7 +311,7 @@ export function createCinema(ctx) {
         playerVars: { autoplay: 1, controls: 0, disablekb: 1, fs: 0, modestbranding: 1, playsinline: 1, rel: 0, iv_load_policy: 3, start: Math.floor(expected(sh, api.now())), origin: location.origin },
         events: {
           onReady: e => { me.ready = true; try { e.target.seekTo(expected(sh, api.now()), true); e.target.playVideo(); } catch (_) { /* 忽略 */ } },
-          onStateChange: e => { me.playing = e.data === 1; if (e.data === 0) ended[sh.id] = true; }
+          onStateChange: e => { me.playing = e.data === 1; if (e.data === 0) { ended[sh.id] = true; endWatch(); } }
         }
       });
     });
@@ -288,6 +324,7 @@ export function createCinema(ctx) {
   }
   hb.onclick = () => {
     if (!pl) return; const sh = pl.sh;
+    if (wc) wc.lastPos = null;   // 手動重新同步＝跳段，不算
     try {
       if (pl.p) { if (btnMode === "sound") { pl.p.unMute(); pl.p.setVolume(100); pl.muted = false; } else { pl.p.seekTo(expected(sh, api.now()), true); pl.p.playVideo(); } }
       else if (pl.v) { pl.v.muted = false; pl.muted = false; if (btnMode !== "sound") pl.v.currentTime = Math.min(expected(sh, api.now()), pl.v.duration || 1e9); pl.v.play().catch(() => {}); }
@@ -301,9 +338,10 @@ export function createCinema(ctx) {
       if (!pl.playing && !pl.helped && ms - pl.t0 > 2600) { pl.helped = true; if (pl.p) { pl.p.mute(); pl.p.playVideo(); } else if (pl.v) { pl.v.muted = true; pl.v.play().catch(() => {}); } pl.muted = true; }
       if (pl.playing && ms - pl.sync > 5000) {
         pl.sync = ms; const cur = pl.p ? pl.p.getCurrentTime() : pl.v.currentTime, exp = expected(sh, now);
-        if (Math.abs(cur - exp) > 4) { if (pl.p) pl.p.seekTo(exp, true); else pl.v.currentTime = exp; }
+        if (Math.abs(cur - exp) > 4) { if (wc) wc.lastPos = null; if (pl.p) pl.p.seekTo(exp, true); else pl.v.currentTime = exp; }
       }
     } catch (_) { /* 忽略 */ }
+    trackWatch(ms);
     const mode = !pl.playing && ms - pl.t0 > 5200 ? "start" : pl.muted && pl.playing ? "sound" : "";
     if (mode !== btnMode) { btnMode = mode; hb.classList.toggle("hidden", !mode); hb.textContent = mode === "start" ? "▶ 點一下開始放映" : "🔊 點一下開啟聲音"; }
   }

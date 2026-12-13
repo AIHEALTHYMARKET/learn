@@ -50,7 +50,7 @@ service cloud.firestore {
 
     // ───────── 遊戲：獎銜與存檔檢查 ─────────
     // 管理員替某位學員設定的獎銜（沒有紀錄 = 0）
-    // 【新】獎銜共 16 級（0＝新夥伴 … 15＝執行鑽石EDC），一個獎銜對應一級房子
+    // 獎銜共 16 級（0＝新夥伴 … 15＝執行鑽石EDC），一個獎銜對應一級房子
     function rankOf(uid) {
       return exists(/databases/$(database)/documents/memberRanks/$(uid))
         ? get(/databases/$(database)/documents/memberRanks/$(uid)).data.get('rank', 0)
@@ -127,6 +127,17 @@ service cloud.firestore {
           && request.resource.data.content.size() <= 20000;
       }
 
+      // 【新】皇家電影院觀看紀錄：只有本人能讀寫（文件 ID＝場次 ID）
+      //   watched：連續播放過的區間字串 "起-迄,起-迄"；dur：影片總秒數
+      match /cinemaWatch/{showId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(["watched", "dur", "updatedAt"])
+          && request.resource.data.watched is string
+          && request.resource.data.watched.size() <= 20000
+          && request.resource.data.dur is number;
+      }
+
       // 辦公室遊戲存檔（文件固定為 state）：本人可讀寫（有檢查）；管理員可讀寫（退回兌換時退還 coin）
       match /game/{gameDocId} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
@@ -167,6 +178,7 @@ service cloud.firestore {
     match /lessons/{lessonId} {
       // 管理員放在最前面：管理員後台要一次列出全部課程（含沒有分類的孤兒課程），
       // 若沒有這一行，整批列表查詢會因為規則無法預先證明而被拒絕。
+      // 管理員可寫任何欄位（含電影院加入課程時的 showId）。
       allow read: if isAdmin()
         || (signedIn() && canReadCategory(resource.data.categoryId));
       allow create, update, delete: if isAdmin();
@@ -182,7 +194,7 @@ service cloud.firestore {
     }
 
     // ───────── 學員獎銜（管理員手動設定，決定場景與可購買／兌換的項目） ─────────
-    // 【新】獎銜共 16 級：0 新夥伴、1 3%、2 6%、3 9%、4 12%、5 15%銅章、6 18%、7 銀章、8 金章、
+    // 獎銜共 16 級：0 新夥伴、1 3%、2 6%、3 9%、4 12%、5 15%銅章、6 18%、7 銀章、8 金章、
     //       9 白金、10 創辦人白金、11 藍寶石、12 翡翠、13 鑽石、14 創辦人鑽石、15 執行鑽石EDC
     match /memberRanks/{uid} {
       allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
@@ -338,7 +350,7 @@ service cloud.firestore {
     }
 
     // ───────── 住宅區：住戶與在線位置 ─────────
-    // 【新】房子等級（tier）＝獎銜（一個獎銜一級房子），0～15，且不能超過管理員設定的獎銜
+    // 房子等級（tier）＝獎銜（一個獎銜一級房子），0～15，且不能超過管理員設定的獎銜
     match /presence/{uid} {
       allow read: if signedIn();
       allow create, update: if signedIn() && request.auth.uid == uid
