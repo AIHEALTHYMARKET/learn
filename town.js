@@ -1401,4 +1401,56 @@ for (const a of arms) {
     if (o.spawn === "meeting") sp = { x: PLAZA.x, y: PLAZA.y + 70 };
     else if (o.spawn === "lake") sp = { x: fishSpots[0].sx, y: fishSpots[0].sy };
     else if (o.spawn === "court") sp = { x: COURT.cx - 110, y: COURT.cz + 3 };
-    else if (o.spawn === "fruity") sp = { x: HALL.cx, y: HALL.cz + 
+    else if (o.spawn === "fruity") sp = { x: HALL.cx, y: HALL.cz + HALL.d / 2 + 30 };
+    else if (o.spawn === "cinema") sp = { x: CIN_STAND.x, y: CIN_STAND.y };
+    else if (o.spawn === "snake") sp = { x: SNK_STAND.x, y: SNK_STAND.y };
+    else if (o.spawn === "hoops") sp = { x: HOOP_MACH[0].sx, y: HOOP_MACH[0].sy };
+    else if (o.spawn === "npc") sp = { x: NPC_STAND.x, y: NPC_STAND.y };
+    else if (o.spawn === "garden" && plotObs[0]) sp = { x: plotObs[0].sx, y: plotObs[0].sy };
+    else if (o.spawn === "car" && myCar()) sp = standNear(myCar());
+    else sp = { x: doorOb.sx, y: doorOb.sy };
+    pos = { x: sp.x, y: sp.y }; yaw = 0;
+  }
+  manageLots(0, 99);
+  const api = {
+    start() { if (!raf) { last = 0; lastBeat = 0; raf = requestAnimationFrame(frame); } if (music) music.resume(); if (chat) chat.resume(); },
+    stop() { cancelAnimationFrame(raf); raf = 0; if (music) music.suspend(); if (chat) chat.suspend(); },
+    beat() { report(); },
+    destroy() {
+      cancelAnimationFrame(raf); raf = 0; clearTimeout(venueT); ac.abort(); wxFx.destroy(); lamps.destroy();
+      if (court) { court.destroy(); court = null; } if (courtG) scene.remove(courtG); o.pickle?.destroy?.();
+      if (fruity) { fruity.destroy(); fruity = null; } if (fruG) scene.remove(fruG);
+      if (npc) { npc.destroy(); npc = null; } if (npcG) scene.remove(npcG);
+      if (cinema) { cinema.destroy(); cinema = null; } if (cinG) scene.remove(cinG);
+      if (snake) { snake.destroy(); snake = null; } if (snkG) scene.remove(snkG);
+      if (hoops) { hoops.destroy(); hoops = null; } if (hoopG) scene.remove(hoopG);
+      if (music) { music.destroy(); music = null; }
+      if (chat) { chat.destroy(); chat = null; }
+      if (meeting) { meeting.destroy(); meeting = null; }
+      peers.forEach(e => { if (e.rig) { scene.remove(e.rig.root); free3(e.rig.root); } removeCar(e); if (e.rod) { scene.remove(e.rod); freeRod(e.rod); } e.el.remove(); }); peers.clear();
+      fx.forEach(f => { scene.remove(f.m); free3(f.m); }); fx = [];
+      if (myRod) { scene.remove(myRod); freeRod(myRod); }
+      houseLabels.forEach(l => l.el.remove()); myEl?.remove(); if (myRig) free3(myRig.root);
+      if (home) { scene.remove(home.g); dispose(home.g); }
+      lots.forEach(unloadLot); if (worldG) dispose(worldG); wtex.dispose(); ltex.dispose(); waterMat.dispose(); lakeMat.dispose(); renderer.dispose();
+    },
+    refresh() { if (o.houseVer() !== hv) build(); else refreshGarden(); prompt(); },
+    goto(name) {
+      if (court && court.playing()) { o.note("比賽中，請先按「離開」"); return; }
+      if (inHome) { exitHome(() => api.goto(name)); return; }
+      if (drv) { if (!drv.exit) { drv.target = carSpotFor(name); report(); } return; }
+      if (name === "meeting") walkTo(PLAZA.x, PLAZA.y + 70);
+      else if (name === "lake") walkTo(fishSpots[0].sx, fishSpots[0].sy);
+      else if (name === "court") walkTo(COURT.cx - 92, COURT.cz + 3);
+      else if (name === "fruity") walkTo(HALL.cx, HALL.cz + HALL.d / 2 + 30);
+      else if (name === "cinema") walkTo(CIN_STAND.x, CIN_STAND.y);
+      else if (name === "snake") walkTo(SNK_STAND.x, SNK_STAND.y);
+      else if (name === "hoops") walkTo(HOOP_MACH[0].sx, HOOP_MACH[0].sy);
+      else if (name === "npc") walkTo(NPC_STAND.x, NPC_STAND.y);
+      else if (name === "garden" && plotObs[0]) walkTo(plotObs[0].sx, plotObs[0].sy);
+      else if (name === "car" && myCar()) { const p = standNear(myCar()); walkTo(p.x, p.y); }
+      else walkTo(doorOb.sx, doorOb.sy);
+    }
+  };
+  return api;
+}
