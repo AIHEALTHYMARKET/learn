@@ -326,6 +326,97 @@ def("car_heli", 50, 30, (b, gl, g) => {
 const RIDE = { car_bike: { sx: -2, top: 10.6, k: 0.5 }, car_scooter: { sx: -3, top: 10, k: 0.46 }, car_heli: { sx: 5, top: 13, k: 0.4 } };
 for (const [id, s] of Object.entries(CAR_SPEC)) { const y0 = s.wr * 0.7 + (s.lift || 0); RIDE[id] = s.open ? { sx: 3, top: y0 + s.bh + 4, k: 0.55 } : { sx: s.cx + s.cl * 0.2, top: y0 + 3.2, k: s.jeep ? 0.36 : s.bh >= 9 ? 0.32 : 0.3 }; }
 
+/* ───────── 開車：自動繞路＋卡住脫困（家園與住宅區共用）─────────
+   blk(x, y)＝車子在這個位置會不會撞到東西。 */
+const RC = 9;   // 尋路格子大小
+// 回傳 0＝空曠、1＝貼著障礙物、2＝撞到
+const carCell = (x, y, blk) => blk(x, y) ? 2 : blk(x + 6, y) || blk(x - 6, y) || blk(x, y + 6) || blk(x, y - 6) ? 1 : 0;
+const carClear = (ax, ay, bx, by, blk) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 4); for (let i = 1; i <= n; i++) if (carCell(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, blk)) return false; return true; };
+export function carRoute(sx, sy, tx, ty, blk) {
+  const memo = new Map(), key = (i, j) => (i + 50000) * 100000 + j + 50000;
+  const state = (i, j) => { const k = key(i, j); let v = memo.get(k); if (v === undefined) memo.set(k, v = carCell(i * RC, j * RC, blk)); return v; };
+  let si = Math.round(sx / RC), sj = Math.round(sy / RC);
+  // 起點卡在障礙物裡：先找最近的空位開出去
+  if (state(si, sj) === 2) {
+    let found = null, fd = Infinity;
+    for (let r = 1; r <= 14 && !found; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) {
+      const d = Math.hypot(di, dj);
+      if (Math.max(Math.abs(di), Math.abs(dj)) === r && d < fd && state(si + di, sj + dj) !== 2) { fd = d; found = [si + di, sj + dj]; }
+    }
+    if (found) [si, sj] = found;
+  }
+  const h = (i, j) => Math.hypot(i * RC - tx, j * RC - ty) / RC;
+  const heap = [], push = n => { let c = heap.push(n) - 1; while (c > 0) { const p = (c - 1) >> 1; if (heap[p].f <= n.f) break; heap[c] = heap[p]; c = p; } heap[c] = n; };
+  const pop = () => { const top = heap[0], n = heap.pop(); if (heap.length) { let c = 0; for (;;) { let m = c * 2 + 1; if (m >= heap.length) break; if (m + 1 < heap.length && heap[m + 1].f < heap[m].f) m++; if (heap[m].f >= n.f) break; heap[c] = heap[m]; c = m; } heap[c] = n; } return top; };
+  const start = { i: si, j: sj, g: 0, f: h(si, sj), p: null }, cost = new Map([[key(si, sj), 0]]);
+  let best = start, bh = h(si, sj);
+  push(start);
+  for (let count = 0; heap.length && count < 30000; count++) {
+    const n = pop();
+    if (n.g > cost.get(key(n.i, n.j))) continue;
+    const d = h(n.i, n.j);
+    if (d < bh) { bh = d; best = n; }
+    if (d < 0.75) break;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      if (!di && !dj) continue;
+      const i = n.i + di, j = n.j + dj, s = state(i, j);
+      if (s === 2 || (di && dj && (state(i, n.j) === 2 || state(n.i, j) === 2))) continue;
+      const g = n.g + Math.hypot(di, dj) * (s ? 2.5 : 1), k = key(i, j);   // 盡量走路中間
+      if (g < (cost.get(k) ?? Infinity)) { cost.set(k, g); push({ i, j, g, f: g + h(i, j), p: n }); }
+    }
+  }
+  const pts = []; for (let n = best; n; n = n.p) pts.push({ x: n.i * RC, y: n.j * RC });
+  pts.reverse();
+  if (carCell(tx, ty, blk) !== 2 && bh < 1.5) pts.push({ x: tx, y: ty });
+  // 能直線通過的點合併起來
+  const out = [pts[0]]; let a = 0;
+  while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !carClear(pts[a].x, pts[a].y, pts[b].x, pts[b].y, blk)) b--; out.push(pts[b]); a = b; }
+  return out;
+}
+// 每一格更新車子的方向、速度與位置（D＝駕駛狀態，sp＝車速與轉向）
+export function driveCar(D, dt, sp, heli, blk) {
+  const maxV = sp.v, plan = () => { D.path = heli ? [D.target] : carRoute(D.x, D.y, D.target.x, D.target.y, blk); D.best = Infinity; D.stuck = 0; };
+  const stop = () => { D.target = D.routed = D.path = D.wp = null; };
+  if (D.target !== D.routed) { D.routed = D.target; D.tries = 0; D.back = 0; D.path = D.wp = null; if (D.target) plan(); }
+  // 倒車脫困
+  if (D.target && D.back > 0) {
+    D.back -= dt; D.v = 0; D.h += D.turn * dt;
+    const bx = D.x - Math.sin(D.h) * 45 * dt, by = D.y - Math.cos(D.h) * 45 * dt;
+    if (!blk(bx, by)) { D.x = bx; D.y = by; }
+    if (D.back <= 0) plan();
+    return;
+  }
+  let want = 0;
+  if (D.target) {
+    const P = D.path;
+    while (P.length > 1 && (Math.hypot(P[0].x - D.x, P[0].y - D.y) < 8 || carClear(D.x, D.y, P[1].x, P[1].y, blk))) { P.shift(); D.best = Infinity; }
+    const p = D.wp = P[0], last = P.length === 1, dx = p.x - D.x, dy = p.y - D.y, dist = Math.hypot(dx, dy);
+    if (last && dist < 6) stop();
+    else {
+      let da = Math.atan2(dx, dy) - D.h; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      const ad = Math.abs(da), rate = ad > 0.5 ? sp.t : sp.t * (0.35 + 0.65 * Math.min(1, D.v / maxV));
+      D.h += Math.sign(da) * Math.min(ad, rate * dt);
+      want = ad > 1.2 ? 0 : ad > 0.5 ? maxV * 0.22 : maxV;            // 大轉彎先原地轉向，才不會撞牆角
+      if (dist < 40) want = Math.min(want, Math.max(25, dist * (last ? 1.6 : 2.6)));
+      // 太久沒有靠近下一個點＝卡住了
+      if (!heli && ad <= 1.2) { if (dist < D.best - 2) { D.best = dist; D.stuck = 0; } else D.stuck += dt; }
+    }
+  }
+  if (heli) { const up = D.target || D.v > 8; D.lift += ((up ? 22 : 0) - D.lift) * Math.min(1, dt * 3); if (D.lift < 10) want = 0; }
+  D.v += Math.max(-320 * dt, Math.min(160 * dt, want - D.v));
+  if (D.v > 0.5) {
+    const nx = D.x + Math.sin(D.h) * D.v * dt, ny = D.y + Math.cos(D.h) * D.v * dt;
+    if (!blk(nx, ny) || (!heli && D.target && blk(D.x, D.y))) { D.x = nx; D.y = ny; }   // 已經卡在裡面時允許開出來
+    else if (!blk(nx, D.y)) { D.x = nx; D.v *= 0.7; }
+    else if (!blk(D.x, ny)) { D.y = ny; D.v *= 0.7; }
+    else { D.v = 0; D.stuck += 1; }
+  }
+  if (D.target && !heli && D.stuck > 0.9) {
+    if (++D.tries > 4) stop();                                          // 真的到不了就停車
+    else { D.back = 0.45; D.turn = D.tries % 2 ? 1.6 : -1.6; D.stuck = 0; }
+  }
+}
+
 /* ───────── Q 版 3D 貓咪（圓臉、立體嘴套、大眼睛、永遠微笑）───────── */
 const CS = new THREE.SphereGeometry(1, 96, 72), CS2 = new THREE.SphereGeometry(1, 36, 26);   // 高細緻球：花紋直接畫在毛皮上
 function paint(b, fn, x, y, z, sx, sy, sz, geo = CS) {
@@ -924,25 +1015,7 @@ export function createWorld(o) {
   }
   function driveStep(dt, t) {
     const D = drv, id = D.ob.id, heli = id === "car_heli", sp = DRV[id] || DRV.def, maxV = sp.v;
-    let want = 0;
-    if (D.target) {
-      const dx = D.target.x - D.x, dz = D.target.y - D.y, dist = Math.hypot(dx, dz);
-      if (dist < 6) D.target = null;
-      else {
-        let da = Math.atan2(dx, dz) - D.h; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
-        const rate = sp.t * (0.35 + 0.65 * Math.min(1, D.v / maxV)); D.h += Math.sign(da) * Math.min(Math.abs(da), rate * dt);
-        want = Math.abs(da) < 0.9 ? maxV : maxV * 0.25; if (dist < 40) want = Math.min(want, Math.max(25, dist * 1.6));
-      }
-    }
-    if (heli) { const up = D.target || D.v > 8; D.lift += ((up ? 22 : 0) - D.lift) * Math.min(1, dt * 3); if (D.lift < 10) want = 0; }
-    D.v += clamp(want - D.v, -240 * dt, 160 * dt);
-    if (D.v > 0.5) {
-      const nx = D.x + Math.sin(D.h) * D.v * dt, nz = D.y + Math.cos(D.h) * D.v * dt;
-      if (!M.carBlocked(nx, nz, heli)) { D.x = nx; D.y = nz; }
-      else if (!M.carBlocked(nx, D.y, heli)) { D.x = nx; D.v *= 0.7; }
-      else if (!M.carBlocked(D.x, nz, heli)) { D.y = nz; D.v *= 0.7; }
-      else { D.v = 0; D.target = null; }
-    }
+    driveCar(D, dt, sp, heli, (x, y) => M.carBlocked(x, y, heli));
     pos.x = D.x; pos.y = D.y;
     const bump = D.v > 5 ? Math.sin(t / 55) * 0.3 * (D.v / maxV) : 0;
     D.ob.node.position.set(D.x, D.lift + bump, D.y); D.ob.node.rotation.y = D.h - Math.PI / 2;
