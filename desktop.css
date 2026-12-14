@@ -1,0 +1,136 @@
+/* ═════════ desktop.css：電腦版（≥1024px）重新排版 ═════════
+   放在 styles.css 之後載入。手機與平板的樣式完全不動。
+   重點：內容置中並限寬、字級放大到電腦可讀、首頁／課程／筆記改成自動欄數、
+   學習視窗改成「左影片、右筆記」雙欄、遊戲頁改成「左說明、右遊戲畫面」。 */
+
+/* 安裝按鈕（所有裝置） */
+.install-btn{width:auto!important;padding:0 12px;font-size:12px!important;font-weight:700;white-space:nowrap;color:#f0d9a5!important}
+.install-btn.hidden{display:none!important}
+
+@media(min-width:1024px){
+  *{scrollbar-width:thin;scrollbar-color:#c9a45e66 transparent}
+
+  /* ── 側欄 ── */
+  .sidebar{width:248px;padding:26px 14px 20px;background:linear-gradient(180deg,#131e31,#0d1421)}
+  .side-brand{padding:0 10px 26px}
+  .side-brand b{font-size:15px;letter-spacing:.5px}
+  .side-label{font-size:11px;letter-spacing:.6px;padding:20px 12px 8px}
+  .nav-item{display:flex;align-items:center;position:relative;font-size:14px;padding:11px 12px;border-radius:10px;margin:2px 0}
+  .nav-item span{width:30px;font-size:17px}
+  .nav-item.active{background:#ffffff14;color:#fff}
+  .nav-item.active:before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:4px;border-radius:0 4px 4px 0;background:var(--gold)}
+  .secure-pill{font-size:11px}
+  .user-mini-text b{font-size:12px}.user-mini-text small{font-size:11px}
+
+  /* ── 主區域：頁首滿版，內容置中限寬 ── */
+  .main-area{margin-left:248px;padding:0;max-width:none;--pad:48px}
+  .topbar{height:64px;margin:0 0 30px;padding:0 48px;background:var(--paper);background:color-mix(in srgb,var(--paper) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);box-shadow:none;color:var(--ink)}
+  .topbar h2{color:var(--ink);font-size:15px;font-weight:700}
+  .topbar .brand-mark{display:none}
+  .topbar .icon-btn{background:var(--white);border:1px solid var(--line);color:var(--muted)}
+  .topbar .icon-btn:hover{color:var(--ink)}
+  .topbar .install-btn{color:#a17a36!important}
+  .topbar .online-dot{color:var(--green);font-size:12px}
+  .main-area>.view,.main-area>footer,.main-area>.notice{width:min(calc(100% - 96px),1240px);margin-left:auto;margin-right:auto}
+  .main-area>.notice{margin-top:0;margin-bottom:22px;font-size:14px}
+  footer{font-size:11px;margin-top:20px}
+
+  /* ── 通用字級（原本 9–11px，電腦上太小） ── */
+  .eyebrow{font-size:11px}
+  .section-intro{margin:6px 0 28px}
+  .section-intro h1{font-size:34px}
+  .section-intro p.muted{font-size:14px;max-width:72ch}
+  .empty-state{font-size:13px}
+  .panel{padding:26px;border-radius:18px}
+  .panel h3{font-size:17px}
+  .text-btn{font-size:13px}
+  .new-badge{font-size:11px;padding:6px 11px}
+  .btn-small{font-size:12px;padding:9px 15px}
+  .back-btn{font-size:13px}
+  .status-pill{font-size:11px;padding:5px 10px}
+  .mini-btn{font-size:12px;padding:7px 11px}
+
+  /* ── 首頁 ── */
+  .welcome-row{padding:38px 44px;border-radius:24px}
+  .welcome-row h1{font-size:32px}
+  .welcome-row .muted{font-size:14px}
+  .welcome-orb{width:84px;height:84px;font-size:36px;border-radius:26px}
+  .stats-grid{grid-template-columns:1.5fr 1fr 1fr 1fr;gap:18px;margin:22px 0}
+  .stat-card{padding:24px}
+  .stat-top{font-size:13px}
+  .stat-number{font-size:40px}
+  .stat-card small{font-size:12px}
+  .home-columns{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px;align-items:start}
+  #dailyList{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dailyList .empty-state{grid-column:1/-1}
+  .lesson-row,.new-row{padding:13px 14px}
+  .lesson-thumb{width:44px;height:44px;font-size:18px}
+  .lesson-row-main b{font-size:14px}
+  .lesson-row-main small{font-size:12px;margin-top:5px}
+  .mini-progress{width:110px}
+  .mini-progress small{font-size:11px}
+  .tip-strip{padding:18px 22px}
+  .tip-strip b{font-size:14px}
+  .tip-strip p{font-size:13px}
+
+  /* ── 分類與課程卡片：自動欄數 ── */
+  .category-grid{grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px}
+  .category-card{padding:24px}
+  .category-icon{width:46px;height:46px;font-size:20px}
+  .category-card h3{font-size:16px}
+  .category-card p{font-size:12.5px;min-height:38px}
+  .category-meta{font-size:12px}
+  .category-detail-head{margin:6px 0 22px}
+  .category-detail-head h2{font-size:24px;margin:0}
+  .lesson-cards{grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:18px}
+  .lesson-card{padding:22px}
+  .lesson-card h3{font-size:16px}
+  .lesson-card p{font-size:12.5px}
+
+  /* ── 閱讀與筆記 ── */
+  .book-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:20px}
+  .book-card h3{font-size:15px}
+  .book-card p{font-size:12px}
+  .notes-grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+  .note-card{padding:22px}
+  .note-card h3{font-size:15px}
+  .note-card p{font-size:13px}
+  .note-card small{font-size:11px}
+
+  /* ── 管理員後台 ── */
+  .admin-tabs{flex-wrap:wrap;gap:8px;margin-bottom:20px}
+  .tab{font-size:13px;padding:11px 18px}
+  .admin-columns{grid-template-columns:minmax(320px,1fr) minmax(0,1.4fr);gap:20px;align-items:start}
+  .admin-item b,.member-row b{font-size:14px}
+  .admin-item small,.member-row small{font-size:12px}
+  .form-stack label,.note-editor label{font-size:13px}
+  .note-editor textarea,.form-stack input,.form-stack select,.form-stack textarea{font-size:14px;padding:11px 13px}
+  .form-hint{font-size:12px}
+  .edit-form{padding:18px}
+
+  /* ── 學習視窗：左影片／音檔，右進度與筆記 ── */
+  .modal-card{width:min(100%,1180px);padding:32px 36px;max-height:92vh;border-radius:22px}
+  .modal-card h2{font-size:26px}
+  #modalContent{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);grid-template-rows:auto auto auto auto 1fr auto;column-gap:32px;align-items:start}
+  #modalContent>.eyebrow,#modalContent>h2,#modalContent>p.muted{grid-column:1/-1}
+  #modalContent>.media-frame{grid-column:1;grid-row:4/span 2;margin:8px 0 0}
+  #modalContent>#mediaError{grid-column:1;grid-row:6}
+  #modalContent>.panel-heading{grid-column:2;grid-row:4;margin:8px 0 0}
+  #modalContent>.note-editor{grid-column:2;grid-row:5;margin-top:0}
+  .note-editor textarea{min-height:240px}
+  .yt-box.vert .yt-stage{height:min(62vh,600px)!important}
+  .yt-time,.yt-rate{font-size:13px}
+
+  /* ── 遊戲頁：左說明、右遊戲畫面 ── */
+  #view-game{display:grid;grid-template-columns:minmax(240px,330px) minmax(0,1fr);column-gap:44px;align-items:start}
+  #view-game .section-intro{position:sticky;top:96px;margin:0}
+  #view-game .section-intro p.muted{font-size:13px;line-height:1.85}
+  #view-game .game-stage{margin:0 auto;max-width:600px;padding:12px;border-radius:22px}
+  #view-game .g-view{width:min(100%,max(320px,calc((100dvh - 200px)*.6)))}
+}
+
+/* 寬螢幕：內容區再放寬一點 */
+@media(min-width:1600px){
+  .main-area>.view,.main-area>footer,.main-area>.notice{width:min(calc(100% - 128px),1360px)}
+  .topbar{padding:0 64px}
+}
