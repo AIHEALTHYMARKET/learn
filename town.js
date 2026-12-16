@@ -51,12 +51,21 @@ const PLAZA = { x: 1180, y: 210 }, PK = 0.8, PC = { x: 541, y: 82 }, RING_IN = 1
 const CAT_S = 0.55, SPEED = 60, CS = 8, R_BODY = 4, BEAT = 10000;
 const SHOW_R = 900, DROP_R = 1300;     // 住戶庭院建立／釋放的距離
 const MAX_TIER = HOUSE.length - 1;     // 最高房子等級（15）
-/* 湖與小木橋（廣場西邊） */
-const LAKE = { x: 436, y: 250, rx: 138, rz: 74 };
-const BR = { x: 436, z0: 154, z1: 346, hw: 22, peak: 8 };      // 橋沿著南北方向橫跨湖面，中間拱起 8
-const STALL = { x: 626, y: 222 };                               // 魚販攤位
-// 地面高度：橋面（角色、車子走上橋時會被抬高）＋電影院的緩坡與門口台階
-const elev = (x, z) => ((Math.abs(x - BR.x) <= BR.hw + 3 && z > BR.z0 && z < BR.z1) ? BR.peak * Math.sin(Math.PI * (z - BR.z0) / (BR.z1 - BR.z0)) : 0) + cinemaElev(x, z);
+
+/* 深海海灘（城市西邊緣）：岸線在 x = SHORE，以西全是海；SAND_E 是沙灘東緣 */
+const SHORE = 400, SAND_E = 620, BEACH_Z = 250, TRAIL_W = SAND_E + 80;
+const LAKE = { x: SHORE, y: BEACH_Z, rx: 40, rz: 40 };          // 只是讓舊的 ltex 那行不出錯，已不代表湖
+const PIER = { z: BEACH_Z, hw: 14, len: 280, h: 4, endhw: 36, endlen: 44 };   // 長木棧橋（盡頭是較寬的平台）
+const STALL = { x: 545, y: 214 };                                // 魚販攤位
+const pierElev = (x, z) => {
+  if (x > SHORE + 10 || x < SHORE - PIER.len - 4) return 0;
+  const hw = x < SHORE - PIER.len + PIER.endlen ? PIER.endhw : PIER.hw;
+  if (Math.abs(z - PIER.z) > hw + 3) return 0;
+  return PIER.h * clamp((SHORE + 10 - x) / 14, 0, 1);            // 岸邊緩坡走上棧橋
+};
+const elev = (x, z) => pierElev(x, z) + cinemaElev(x, z);
+const pierCell = (x, z) => x > SHORE - PIER.len - 6 && x < SHORE + 2 && Math.abs(z - PIER.z) < (x < SHORE - PIER.len + PIER.endlen ? PIER.endhw : PIER.hw);
+
 // 各車的最高速度（v）與轉向靈敏度（t）
 const DRV = { def: { v: 112, t: 3 }, car_bike: { v: 60, t: 2.8 }, car_scooter: { v: 88, t: 3.2 }, car_monster: { v: 92, t: 2.3 }, car_limo: { v: 98, t: 2.2 }, car_van: { v: 100, t: 2.6 }, car_sport: { v: 140, t: 3.3 }, car_ev: { v: 130, t: 3.3 }, car_super: { v: 152, t: 3.4 }, car_heli: { v: 130, t: 2.8 } };
 // 貓咪開車時的座位：sx＝座位離車中心的前後位置，top＝座位高度，k＝貓咪縮小比例
