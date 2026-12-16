@@ -1217,12 +1217,13 @@ for (const a of arms) {
     if (Math.abs(pos.x - HALL.cx) < HALL.w / 2 + 2 && Math.abs(pos.y - HALL.cz - 1) < HALL.d / 2 + 3) return "水果遊戲庭";
     if (Math.abs(pos.x - COURT.cx) < 80 && Math.abs(pos.y - COURT.cz) < 50) return "匹克球場";
     if (Math.hypot(pos.x - PLAZA.x, pos.y - PLAZA.y) < RING_OUT + 14) return inPav ? "公共會議室" : "中央廣場";
-    const ex = (pos.x - LAKE.x) / (LAKE.rx + 60), ez = (pos.y - LAKE.y) / (LAKE.rz + 60); if (ex * ex + ez * ez < 1) return "深海海灘";
+    if (pos.x < SAND_E + 20) return "深海海灘";
     for (const l of lots) { const dx = pos.x - l.ax, dz = pos.y - l.az, lx = dx * l.cs - dz * l.sn, lz = dx * l.sn + dz * l.cs; if (Math.abs(lx) <= LOT_HALF && lz >= -5 && lz <= ZMAX) return l.mine ? "我的家" : (l.h.name || "住戶") + "的家"; }
     return "社區街道";
   }
 
   function frame(now) {
+    if (pos.x < SAND_E + 500) lakeAnims.forEach(f => f(t));
     if (!c.offsetParent) { raf = 0; if (music) music.suspend(); if (chat) chat.suspend(); return; }
     raf = requestAnimationFrame(frame);
     if (now - last < 22) return;
@@ -1355,7 +1356,7 @@ for (const a of arms) {
   const myCar = () => carObjs.find(cc => cc.mine);
   const carSpotFor = name => {
     if (name === "meeting") return { x: PLAZA.x, y: PLAZA.y + 70 };
-    if (name === "lake") return { x: LAKE.x + LAKE.rx + 52, y: 262 };
+    if (name === "lake") return { x: SAND_E - 40, y: BEACH_Z + 12 };
     if (name === "court") return { x: COURT.cx - 120, y: COURT.cz + 3 };
     if (name === "fruity") return { x: HALL.cx, y: HALL.cz + HALL.d / 2 + 30 };
     if (name === "cinema") return { x: CIN_STAND.x - 40, y: CIN_STAND.y + 4 };
