@@ -990,14 +990,19 @@ export function createTown(o) {
     fs = { spot: b, phase: "wait", biteAt: performance.now() + 2200 + Math.random() * 4300, endAt: 0 };
     yaw = Math.atan2(b.wx - pos.x, b.wy - pos.y); path = []; sitting = null; pendingSit = null; prompt(); report();
   }
-  function stopFish() { fs = null; prompt(); report(); }
-  // 拉竿：釣到魚（或寶箱）後，若已釣滿 10 條且還有指定廣告，就收竿並跳出看廣告的提示（由 game.js 控制）
+  function stopFish() { if (fs && fs.phase === "fight" && o.fishAbort) o.fishAbort(); fs = null; prompt(); report(); }
+  // 拉竿：進入「拉力條」搏鬥（由 game.js 的 fishFight 控制）；釣上來後若已釣滿 10 條且還有指定廣告，就收竿並跳出看廣告的提示
   function reel() {
     if (!fs || fs.phase !== "bite") return;
-    const f = o.catchFish();
-    if (f) { const m = f.chest ? chestMesh() : fishMesh(f.col); m.scale.setScalar(1.3); scene.add(m); fx.push({ m, t0: performance.now(), a: [fs.spot.wx, fs.spot.wy] }); }
-    if (o.fishBlocked && o.fishBlocked()) { stopFish(); if (o.fishAd) o.fishAd(); return; }
-    fs.phase = "wait"; fs.biteAt = performance.now() + 2000 + Math.random() * 4500; prompt();
+    const spot = fs.spot; fs.phase = "fight"; prompt();
+    o.fishFight(res => {
+      if (!fs || fs.spot !== spot) return;
+      if (!res || res.quit) { stopFish(); return; }
+      const f = res.ok ? res.fish : null;
+      if (f) { const m = f.chest ? chestMesh() : fishMesh(f.col); m.scale.setScalar(1.3); scene.add(m); fx.push({ m, t0: performance.now(), a: [fs.spot.wx, fs.spot.wy] }); }
+      if (f && o.fishBlocked && o.fishBlocked()) { stopFish(); if (o.fishAd) o.fishAd(); return; }
+      fs.phase = "wait"; fs.biteAt = performance.now() + 2000 + Math.random() * 4500; prompt();
+    });
   }
   function plotInfo(b) {
     const g = o.garden(), s = g.plots[b.i], wt = Math.floor(g.water);
@@ -1043,14 +1048,17 @@ export function createTown(o) {
       return { name: meeting ? "📺 投影幕・公共會議室" : cat.name, lock: !meeting && lock, catName: cat ? cat.name : "", learn, acts };
     }
     if (b.fishspot) {
-      if (fs && fs.spot === b) return fs.phase === "bite"
-        ? { name: "🐟 魚上鉤了！快拉竿！", acts: [{ label: "拉竿！", fn: reel }, { label: "收竿", fn: stopFish }] }
-        : { name: "🎣 釣魚中・等待魚上鉤…", acts: [{ label: "收竿", fn: stopFish }] };
+      if (fs && fs.spot === b) {
+        if (fs.phase === "fight") return { name: "🎣 搏鬥中・連點控制拉力", acts: [{ label: "放棄收竿", fn: stopFish }] };
+        return fs.phase === "bite"
+          ? { name: "🐟 魚上鉤了！快拉竿！", acts: [{ label: "拉竿！", fn: reel }, { label: "收竿", fn: stopFish }] }
+          : { name: "🎣 釣魚中・等待魚上鉤…", acts: [{ label: "收竿", fn: stopFish }] };
+      }
       // 已釣滿 10 條且還有指定廣告：要先看廣告才能再拋竿
       if (o.fishBlocked && o.fishBlocked()) return { name: "🎣 釣滿 10 條了・看廣告才能繼續", acts: [{ label: "📺 看廣告繼續釣魚", fn: () => o.fishAd() }] };
       return { name: b.name, acts: [{ label: "🎣 拋竿", fn: () => castAt(b) }] };
     }
-    if (b.stall) { const cnt = o.fishCount(), val = o.fishValue(); return { name: `🐟 魚販・魚簍 ${cnt} 條（約 ${val} coin）`, acts: [{ label: cnt ? `全部賣出 +${val}` : "魚簍是空的", fn: () => o.sellFish() }, { label: "魚簍", fn: () => o.openFish() }] }; }
+    if (b.stall) { const cnt = o.fishCount(), val = o.fishValue(); return { name: `🐟 魚販・魚簍 ${cnt} 條（約 ${val} coin）`, acts: [{ label: cnt ? `全部賣出 +${val}` : "魚簍是空的", fn: () => o.sellFish() }, { label: "魚簍／魚油兌換", fn: () => o.openFish() }] }; }
     if (b.car) { const cc = b.car; if (!cc.mine || cc.hidden || drv) return null; return { name: `我的${CAR_BY[cc.id].name}`, acts: [{ label: "🚗 上車開走", fn: () => startDrive(cc) }, { label: "車庫", fn: () => o.openGarage() }] }; }
     return null;
   }
@@ -1245,6 +1253,7 @@ export function createTown(o) {
       if (fs.phase === "wait" && nowMs >= fs.biteAt) { fs.phase = "bite"; fs.endAt = nowMs + 1700; prompt(); }
       else if (fs.phase === "bite" && nowMs >= fs.endAt) { fs.phase = "wait"; fs.biteAt = nowMs + 2500 + Math.random() * 4500; prompt(); o.note("魚跑掉了…"); }
     }
+    if (!fs && o.fishFighting && o.fishFighting()) o.fishAbort();
     let n = null;
     if (!drv) {
       if (sitting) n = sitting;
@@ -1276,7 +1285,7 @@ export function createTown(o) {
     }
     // 釣竿與飛起來的魚
     if (!myRod) { myRod = mkRod(); scene.add(myRod); }
-    if (fs && !drv) { myRod.visible = true; myRod.userData.upd(pos.x, ev, pos.y, yaw, fs.spot.wx, fs.spot.wy, t, fs.phase === "bite"); } else myRod.visible = false;
+    if (fs && !drv) { myRod.visible = true; myRod.userData.upd(pos.x, ev, pos.y, yaw, fs.spot.wx, fs.spot.wy, t, fs.phase !== "wait"); } else myRod.visible = false;
     for (let i = fx.length - 1; i >= 0; i--) {
       const f = fx[i], u = (nowMs - f.t0) / 750;
       if (u >= 1) { scene.remove(f.m); free3(f.m); fx.splice(i, 1); continue; }

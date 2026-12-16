@@ -1,4 +1,5 @@
 import { createPickle } from "./pickle.js";
+import { SPECIES, SP_NEED, OIL_COIN, pickSpecies, createFight } from "./fishing.js";
 import { doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, getDocs, query, where, serverTimestamp, increment, onSnapshot, writeBatch, getFirestore } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { createWorld, drawChar, drawPlant, drawCarPreview, PLANTS, PLANT_BY, SLOTS, PLOT_COUNT, CARS, CAR_BY } from "./world.js";
@@ -120,7 +121,7 @@ const defaults = () => ({
   owned: ITEMS.filter(i => i.price === 0 && !i.minRank).map(i => i.id).concat(CARS.filter(c => c.price === 0 && !c.minRank).map(c => c.id)),
   equipped: { breed: "breed_tabby", skin: "skin_1", hair: "hair_sb", outfit: "outfit_tee", accessory: "", wings: "", cars: ["car_bike"] },
   lessonAwarded: {}, noteAwarded: {}, day: { d: "", lessons: 0, notes: 0, listenCoins: 0 },
-  water: WATER_MAX, waterAt: 0, garden: {}, deco: 0, decoUsed: {}, fishCnt: 0
+  water: WATER_MAX, waterAt: 0, garden: {}, deco: 0, decoUsed: {}, fishCnt: 0, fishSp: { anchovy: 0, sardine: 0, mackerel: 0 }, fishOil: 0
 });
 export function init(o) { ({ db, toast, esc, run } = o); }
 export function reset() { stopPresence(); resMap.clear(); onMap.clear(); zone = "town"; clearInterval(waterT);
@@ -173,7 +174,9 @@ export async function load(u, isAdm) {
     ...d, ...sv, equipped: { ...d.equipped, ...(sv.equipped || {}) }, owned: [...new Set([...d.owned, ...(sv.owned || [])])],
     lessonAwarded: sv.lessonAwarded || {}, noteAwarded: sv.noteAwarded || {}, day: sv.day || d.day,
     garden, deco: Math.max(0, Math.min(DECO_MAX, sv.deco | 0)), decoUsed: sv.decoUsed || {}, water: typeof sv.water === "number" ? sv.water : WATER_MAX, waterAt: typeof sv.waterAt === "number" ? sv.waterAt : Date.now(),
-    fishCnt: Math.max(0, sv.fishCnt | 0)
+    fishCnt: Math.max(0, sv.fishCnt | 0),
+    fishSp: { anchovy: Math.max(0, sv.fishSp?.anchovy | 0), sardine: Math.max(0, sv.fishSp?.sardine | 0), mackerel: Math.max(0, sv.fishSp?.mackerel | 0) },
+    fishOil: Math.max(0, sv.fishOil | 0)
   };
   state.equipped.cars = Array.isArray(state.equipped.cars) ? state.equipped.cars.filter(id => CAR_BY[id]) : ["car_bike"];
     if (keep) state = keep;
@@ -563,7 +566,7 @@ function startLoop() {
           fishLoad(); selfHouse(); startPresence();
     world = createTown({ ...base, db, admin, scenes: SCENES, uid: user.uid, myName: user.displayName || "我", houses: houseList, houseVer: () => houseVer + ":" + sceneOf(rank) + ":" + (state.deco | 0) + ":" + parkedIds().join(","), others: othersNow, report, spawn: spawnAt,
       garden: gardenSnapshot, plant: openSheet, waterPlot, harvest, openGarage, openHome, openMenu: t => openMenu(t),
-      note, catchFish, fishCount: () => basket.length, fishValue, sellFish, openFish, award, fishBlocked, fishAd,
+      note, fishFight, fishAbort, fishFighting, fishCount: () => basket.length, fishValue, sellFish, openFish, award, fishBlocked, fishAd,
       fruity: { uid: user.uid, info: fruityInfo, start: fruityStart, watchAd: fruityWatchAd, reward: fruityReward, ask },
       npc: { daily, goTask, openMenu: t => openMenu(t), goPlace: k => go(k) },
       cinema: cinemaApi,
@@ -626,26 +629,63 @@ function fishAdEnd(id) {
   toast(`📺 廣告看完了！可以再釣 ${FISH_ADN} 條魚`);
   if (gameOpen() && tab === "fish") paintPanel();
 }
-function catchFish() {
-  if (fishBlocked()) { fishAd(); return null; }
+let fight = null;
+const fishFighting = () => !!fight;
+function fishAbort() { if (fight) { fight.abort(); fight = null; } }
+// 魚上鉤後進入拉力條搏鬥；結果用 cb 回傳給 town.js
+function fishFight(cb) {
+  if (fishBlocked()) { fishAd(); cb(null); return; }
+  const sp = pickSpecies();
+  fight = createFight({ root: $("gView"), species: sp, onEnd: res => {
+    fight = null;
+    if (res.quit) { cb({ quit: true }); return; }
+    if (!res.ok) { note(res.why === "snap" ? "💥 拉太用力，線斷了！" : res.why === "loose" ? "🐟 拉太輕，魚脫鉤了…" : "🐟 魚游走了…"); cb({ ok: false }); return; }
+    cb({ ok: true, fish: landFish(sp) });
+  } });
+}
+function landFish(sp) {
   // 寶箱：1/CHEST_ODDS（不顯示給學員）
   if (Math.random() < 1 / CHEST_ODDS) {
     const n = CHEST_MIN + Math.floor(Math.random() * (CHEST_MAX - CHEST_MIN + 1));
     award(n, "🎁 釣到寶箱！");
     return { name: "寶箱", col: "#ffd24a", chest: true, value: n };
   }
-  let r = Math.random() * FISH.reduce((a, f) => a + f.w, 0), f = FISH[0]; for (const x of FISH) { if ((r -= x.w) < 0) { f = x; break; } }
-  basket.push({ name: f.name, col: f.col, value: f.value }); fishSave();
+  if (sp.sp) { state.fishSp[sp.sp] = (state.fishSp[sp.sp] | 0) + 1; note(`釣到 ${sp.name}！（${state.fishSp[sp.sp]}/${SP_NEED}）`); }
+  else { basket.push({ name: sp.name, col: sp.col, value: sp.value }); fishSave(); note(`釣到 ${sp.name}！魚簍 ${basket.length} 條`); }
   state.fishCnt = (state.fishCnt | 0) + 1; dirty = true; schedule();
-  note(`釣到 ${f.name}！魚簍 ${basket.length} 條`); return f;
+  if (gameOpen() && tab === "fish") paintPanel();
+  return sp;
+}
+function exchangeOil() {
+  const sps = SPECIES.filter(s => s.sp);
+  if (!sps.every(s => (state.fishSp[s.sp] | 0) >= SP_NEED)) { note(`鳀鱼、沙丁鱼、鲭鱼各要 ${SP_NEED} 只`); return; }
+  sps.forEach(s => { state.fishSp[s.sp] -= SP_NEED; });
+  state.fishOil = (state.fishOil | 0) + 1; dirty = true; schedule();
+  note("🧴 兌換成功！獲得 1 瓶紐崔萊魚油"); paintPanel();
+}
+async function redeemOil() {
+  if (!(state.fishOil | 0)) { note("你還沒有魚油"); return; }
+  if (!await ask(`把 1 瓶紐崔萊魚油兌換成 ${OIL_COIN} coin？`)) return;
+  if (!(state.fishOil | 0)) return;
+  state.fishOil--; dirty = true; schedule(); award(OIL_COIN, "兌換紐崔萊魚油"); paintPanel();
 }
 function sellFish() { if (!basket.length) { note("魚簍是空的"); return; } const v = fishValue(), n = basket.length; basket = []; fishSave(); award(v, `賣出 ${n} 條魚`); if (tab === "fish") paintPanel(); }
 const openFish = () => openMenu("fish");
 function paintFish() {
   const by = {}; basket.forEach(f => { (by[f.name] ||= { f, n: 0 }).n++; });
   const lim = fsCat && fishAdsLeft() > 0 ? `<p class="form-hint">每釣 ${FISH_ADN} 條魚要看一次廣告才能繼續（目前 ${Math.min(state.fishCnt | 0, FISH_ADN)}/${FISH_ADN} 條）。</p>` : "";
-  $("gBody").innerHTML = `<p class="form-hint">在湖邊或小木橋的釣魚點釣魚，釣到的魚放進魚簍；走到湖邊的魚販攤位，或在這裡按「全部賣出」換 coin。</p>${lim}${Object.values(by).map(({ f, n }) => `<div class="member-row"><div><b>${esc(f.name)} × ${n}</b><small>每條 ${f.value} coin</small></div></div>`).join("") || "<div class='empty-state'>魚簍是空的，去湖邊釣魚吧！</div>"}<button class="btn btn-primary" data-sell ${basket.length ? "" : "disabled"} style="margin-top:12px">全部賣出 +${fishValue()} coin</button>`;
+  const sps = SPECIES.filter(s => s.sp), can = sps.every(s => (state.fishSp[s.sp] | 0) >= SP_NEED), oil = state.fishOil | 0;
+  $("gBody").innerHTML = `<p class="form-hint">魚上鉤後要連點控制拉力：太用力線會斷，太輕魚會脫鉤。小魚可賣 coin；鳀鱼、沙丁鱼、鲭鱼（越來越難釣）各湊 ${SP_NEED} 只可兌換 1 瓶紐崔萊魚油，1 瓶魚油可換 ${OIL_COIN} coin。</p>${lim}
+  ${Object.values(by).map(({ f, n }) => `<div class="member-row"><div><b>${esc(f.name)} × ${n}</b><small>每條 ${f.value} coin</small></div></div>`).join("") || "<div class='empty-state'>魚簍沒有小魚。</div>"}
+  <button class="btn btn-primary" data-sell ${basket.length ? "" : "disabled"} style="margin:8px 0 14px">全部賣出 +${fishValue()} coin</button>
+  <p class="eyebrow" style="margin:6px 0">🧴 紐崔萊魚油收集</p>
+  ${sps.map(s => `<div class="member-row"><div><b>${esc(s.name)}　${Math.min(state.fishSp[s.sp] | 0, 99)} / ${SP_NEED}</b></div></div>`).join("")}
+  <button class="btn btn-primary" data-oil ${can ? "" : "disabled"} style="margin-top:8px">用各 ${SP_NEED} 只兌換 1 瓶魚油</button>
+  <div class="member-row" style="margin-top:10px"><div><b>魚油 × ${oil}</b><small>每瓶可換 ${OIL_COIN} coin</small></div></div>
+  <button class="btn btn-primary" data-oilcoin ${oil ? "" : "disabled"}>魚油兌換 ${OIL_COIN} coin</button>`;
   $("gBody").querySelector("[data-sell]")?.addEventListener("click", sellFish);
+  $("gBody").querySelector("[data-oil]")?.addEventListener("click", exchangeOil);
+  $("gBody").querySelector("[data-oilcoin]")?.addEventListener("click", redeemOil);
 }
 
 /* ═════════ 住宅區：區域切換、在線玩家同步 ═════════ */
