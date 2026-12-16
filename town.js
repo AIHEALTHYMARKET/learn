@@ -88,7 +88,7 @@ const HOOP_MACH = [360, 430].map(s => {
 const free3 = r => r.traverse(x => { x.geometry?.dispose?.(); });
 const hsh = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 // 所在位置（areaOf 的名稱）→ 場館音樂代碼；沒列到的都算 town＝全區預設
-const ZONE_KEY = { "皇家電影院": "cinema", "水果遊戲庭": "fruity", "匹克球場": "court", "中央廣場": "plaza", "公共會議室": "plaza", "湖畔": "lake" };
+const ZONE_KEY = { "皇家電影院": "cinema", "水果遊戲庭": "fruity", "匹克球場": "court", "中央廣場": "plaza", "公共會議室": "plaza", "深海海灘": "lake" };
 // 南邊圍籬的缺口（讓街道可以直接走進庭院）
 const isGate = w => w.fence && w.horiz && w.cy > 700 && w.x1 > 292 && w.x0 < 348;
 
@@ -812,8 +812,8 @@ for (const a of arms) {
     fishSpots.push({ fishspot: 1, name: "小木橋釣魚點", sx: BR.x - 13, sy: LAKE.y, wx: BR.x - 50, wy: LAKE.y }, { fishspot: 1, name: "小木橋釣魚點", sx: BR.x + 13, sy: LAKE.y, wx: BR.x + 50, wy: LAKE.y });
     fishSpots.forEach(s => { s.fx = s.sx; s.fz = s.sy; s.r = 14; addMarker(s, 20); });
     stallOb = { stall: 1, sx: STALL.x, sy: STALL.y + 28, fx: STALL.x, fz: STALL.y, r: 20 }; addMarker(stallOb, 40);
-    houseLabels.push({ el: mkLabel("🎣 湖畔釣魚區", "obj"), x: LAKE.x, y: 26, z: LAKE.y }, { el: mkLabel("🐟 魚販", "obj"), x: STALL.x, y: 40, z: STALL.y });
-
+    houseLabels.push({ el: mkLabel("🏖 深海海灘釣魚區", "obj"), x: LAKE.x, y: 26, z: LAKE.y }, { el: mkLabel("🐟 魚販", "obj"), x: STALL.x, y: 40, z: STALL.y });
+     
     /* 各場館：重新登記碰撞、點擊區、箭頭與名牌（本體 3D 模型是各自的群組，不隨 build 重建） */
     [courtReg, fruReg, npcReg, cinReg, snkReg, hpReg].forEach((reg, ri) => {
       const mod = [court, fruity, npc, cinema, snake, hoops][ri]; if (!mod) return;
@@ -1207,7 +1207,7 @@ for (const a of arms) {
     if (Math.abs(pos.x - HALL.cx) < HALL.w / 2 + 2 && Math.abs(pos.y - HALL.cz - 1) < HALL.d / 2 + 3) return "水果遊戲庭";
     if (Math.abs(pos.x - COURT.cx) < 80 && Math.abs(pos.y - COURT.cz) < 50) return "匹克球場";
     if (Math.hypot(pos.x - PLAZA.x, pos.y - PLAZA.y) < RING_OUT + 14) return inPav ? "公共會議室" : "中央廣場";
-    const ex = (pos.x - LAKE.x) / (LAKE.rx + 60), ez = (pos.y - LAKE.y) / (LAKE.rz + 60); if (ex * ex + ez * ez < 1) return "湖畔";
+    const ex = (pos.x - LAKE.x) / (LAKE.rx + 60), ez = (pos.y - LAKE.y) / (LAKE.rz + 60); if (ex * ex + ez * ez < 1) return "深海海灘";
     for (const l of lots) { const dx = pos.x - l.ax, dz = pos.y - l.az, lx = dx * l.cs - dz * l.sn, lz = dx * l.sn + dz * l.cs; if (Math.abs(lx) <= LOT_HALF && lz >= -5 && lz <= ZMAX) return l.mine ? "我的家" : (l.h.name || "住戶") + "的家"; }
     return "社區街道";
   }
