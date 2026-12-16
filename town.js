@@ -590,111 +590,109 @@ export function createTown(o) {
   }
   function buildLake(solids) {
   const g = new THREE.Group(), S0 = o.scenes[0];
-  const disc = (col, rx, rz, y, mat, cx = LAKE.x, cz = LAKE.y) => {
-    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 64), mat || new THREE.MeshLambertMaterial({ color: col }));
-    m.rotation.x = -Math.PI / 2; m.scale.set(rx, rz, 1); m.position.set(cx, y, cz); m.receiveShadow = true; g.add(m); return m;
+  const z0 = WY0 - 1500, z1 = WY1 + 1500, zc = (z0 + z1) / 2, zl = z1 - z0;
+  const flat = (col, xa, xb, y, mat) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(xb - xa, zl), mat || new THREE.MeshLambertMaterial({ color: col }));
+    m.rotation.x = -Math.PI / 2; m.position.set((xa + xb) / 2, y, zc); m.receiveShadow = true; g.add(m); return m;
   };
-  /* 海：由岸邊往中心，沙灘 → 濕沙 → 淺海青綠 → 漸深 → 深海藍 */
-  disc("#f0e2b0", LAKE.rx + 30, LAKE.rz + 30, 0.25);                 // 乾沙灘
-  disc("#d9c48a", LAKE.rx + 14, LAKE.rz + 14, 0.3);                  // 濕沙
-  disc("#6fe0d2", LAKE.rx + 2, LAKE.rz + 2, 0.34);                   // 淺海（青綠）
-  disc("#35b0e0", LAKE.rx * 0.84, LAKE.rz * 0.84, 0.38);
-  disc("#1c76c0", LAKE.rx * 0.62, LAKE.rz * 0.62, 0.42);
-  disc("#0e458a", LAKE.rx * 0.40, LAKE.rz * 0.40, 0.46);
-  disc("#072a5e", LAKE.rx * 0.20, LAKE.rz * 0.20, 0.5);              // 最深處
-  lakeMat.color.set("#d6f0ff"); lakeMat.opacity = 0.58;             // 半透明水面，透出深淺顏色
-  const wm = disc(null, LAKE.rx + 1, LAKE.rz + 1, 0.8, lakeMat); wm.renderOrder = 2;
-  // 東側魚販／小徑一帶也鋪沙灘
-  disc("#f0e2b0", 78, 52, 0.28, null, 650, 250);
-  disc("#d9c48a", 60, 38, 0.29, null, 655, 252);
-  // 海浪泡沫（兩圈，來回推進）
-  const foams = [0, 1].map(k => {
-    const f = new THREE.Mesh(new THREE.RingGeometry(0.95, 1, 72), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }));
-    f.rotation.x = -Math.PI / 2; f.position.y = 0.95 + k * 0.02; f.scale.set(LAKE.rx + 3, LAKE.rz + 3, 1); f.renderOrder = 3; g.add(f); return f;
-  });
-  lakeAnims.push(t => foams.forEach((f, k) => {
-    const s = Math.sin(t / 800 + k * 2.2), e = 3 + s * 3.5 + k * 6;
-    f.scale.set(LAKE.rx + e, LAKE.rz + e, 1); f.material.opacity = 0.25 + 0.45 * (0.5 + 0.5 * Math.cos(t / 800 + k * 2.2));
-  }));
 
+  /* ── 無邊無際的深海：岸線以西一路到天邊（遠處交給霧，看起來就和天空融在一起）── */
+  flat("#041f4e", SHORE - 14000, SHORE - 1600, 0.3);               // 最遠的深海
+  flat("#0a3f7a", SHORE - 1600, SHORE, 0.2);                       // 水底（讓魚游在水下）
+  const gc = document.createElement("canvas"); gc.width = 256; gc.height = 4; const gx = gc.getContext("2d"), gr = gx.createLinearGradient(0, 0, 256, 0);
+  [[0, "#041f4e"], [0.4, "#0a4590"], [0.72, "#1580c8"], [0.88, "#2fb6dc"], [0.96, "#6fe0d8"], [1, "#a9f0e2"]].forEach(([p, c]) => gr.addColorStop(p, c));
+  gx.fillStyle = gr; gx.fillRect(0, 0, 256, 4);
+  const gt = new THREE.CanvasTexture(gc); gt.colorSpace = THREE.SRGBColorSpace;
+  const sea = flat(null, SHORE - 1600, SHORE, 0.32, new THREE.MeshLambertMaterial({ map: gt, transparent: true, opacity: 0.86 })); sea.renderOrder = 1;   // 岸邊淺青綠 → 遠處深藍
+  // 波紋
+  const wc = document.createElement("canvas"); wc.width = wc.height = 128; const wx = wc.getContext("2d"); wx.strokeStyle = "rgba(255,255,255,.7)"; wx.lineWidth = 2;
+  for (let k = 0; k < 4; k++) { wx.beginPath(); for (let x = 0; x <= 128; x += 4) wx.lineTo(x, 16 + k * 32 + Math.sin(x / 10 + k * 2) * 4); wx.stroke(); }
+  const wt = new THREE.CanvasTexture(wc); wt.wrapS = wt.wrapT = THREE.RepeatWrapping; wt.colorSpace = THREE.SRGBColorSpace; wt.repeat.set(1600 / 90, zl / 90);
+  const wv = flat(null, SHORE - 1600, SHORE, 0.34, new THREE.MeshBasicMaterial({ map: wt, transparent: true, opacity: 0.22, depthWrite: false })); wv.renderOrder = 2;
+  lakeAnims.push(t => { wt.offset.x = (t / 9000) % 1; wt.offset.y = (t / 5000) % 1; });
+  // 海浪泡沫（兩道，一前一後推上沙灘）
+  const foams = [0, 1].map(k => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, zl), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(SHORE, 0.37 + k * 0.01, zc); m.scale.set(7, 1, 1); m.renderOrder = 3; g.add(m); return m;
+  });
+  lakeAnims.push(t => foams.forEach((f, k) => { const s = Math.sin(t / 900 + k * 2.4); f.position.x = SHORE - 8 + s * 9 + k * 10; f.scale.x = 5 + (s + 1) * 3; f.material.opacity = 0.2 + 0.4 * (0.5 + 0.5 * Math.cos(t / 900 + k * 2.4)); }));
+
+  /* ── 沙灘（貼著城市邊緣，南北一路延伸）＋濕沙＋海濱步道 ── */
+  flat("#f1e3b4", SHORE, SAND_E, 0.25);
+  flat("#d8c18a", SHORE, SHORE + 26, 0.27);
+  flat("#e4d29c", SHORE + 26, SHORE + 40, 0.26);
+  flat("#d8d2c4", SAND_E, SAND_E + 40, 0.2);                        // 海濱步道（街道盡頭接到這裡）
+  flat("#b9b2a0", SAND_E + 38, SAND_E + 42, 0.22);
+
+  /* ── 長木棧橋：從沙灘一路伸進大海，盡頭是寬平台 ── */
+  const pb = new Bld(), xe = SHORE - PIER.len, plankEnd = xe + PIER.endlen;
+  pb.box("#b07a3e", 14.6, 1.6, PIER.hw * 2, SHORE + 3, 1.2, PIER.z, 0, 0, -0.28);                    // 岸邊斜坡
+  for (let x = xe; x < SHORE - 4; x += 8) { const xc = x + 4, hz = xc < plankEnd ? PIER.endhw : PIER.hw; pb.box((((x - xe) / 8) | 0) % 2 ? "#b07a3e" : "#a56f34", 8.2, 1.6, hz * 2, xc, PIER.h - 1.6, PIER.z); }
+  const rail = (xa, xb, z) => { pb.box("#7a4a22", xb - xa, 1.2, 1.2, (xa + xb) / 2, PIER.h + 6.6, z); pb.box("#7a4a22", xb - xa, 1, 1, (xa + xb) / 2, PIER.h + 3.2, z); for (let x = xa; x <= xb; x += 16) pb.box("#6b4426", 1.8, 7.6, 1.8, x, PIER.h, z); };
+  for (const s of [-1, 1]) {
+    rail(plankEnd, SHORE - 6, PIER.z + s * PIER.hw); rail(xe + 4, plankEnd, PIER.z + s * PIER.endhw);
+    pb.box("#7a4a22", 1.2, 1.2, PIER.endhw - PIER.hw, plankEnd, PIER.h + 6.6, PIER.z + s * (PIER.hw + PIER.endhw) / 2);
+  }
+  pb.box("#7a4a22", 1.2, 1.2, PIER.endhw * 2, xe + 4, PIER.h + 6.6, PIER.z);
+  for (let x = xe + 6; x < SHORE - 6; x += 24) for (const s of [-1, 1]) pb.cyl("#4a2f18", 1.6, 11, x, -7, PIER.z + s * (x < plankEnd ? PIER.endhw - 3 : PIER.hw - 2));   // 水中的橋墩
+  pb.cyl("#6b4426", 1.2, 24, xe + 10, PIER.h, PIER.z); pb.ball("#ffe58a", 3, xe + 10, PIER.h + 26, PIER.z);   // 盡頭的燈
+  for (let x = SHORE - 80; x > xe + 60; x -= 70) for (const s of [-1, 1]) { const m = MODEL.lamp.mk(S0, {}); m.position.set(x, PIER.h, PIER.z + s * (PIER.hw - 1)); m.scale.setScalar(0.6); g.add(m); }
+  g.add(pb.mesh());
+
+  /* ── 沙灘上的東西 ── */
   const sb = new Bld();
-  // 沙灘上的礁石
-  for (let k = 0; k < 34; k++) {
-    const a = k / 34 * Math.PI * 2, r = hsh("rock" + k); if (Math.abs(Math.cos(a)) < 0.17 || r % 3) continue;
-    const s = 2.2 + (r % 30) / 10, rr = 18 + (r >>> 4) % 10;
-    sb.ell(shade("#8f98a3", 0.8 + (r % 25) / 100), s, s * 0.62, s * 0.9, LAKE.x + (LAKE.rx + rr) * Math.cos(a), 0.9, LAKE.y + (LAKE.rz + rr) * Math.sin(a), 0, a, 0);
+  // 水邊礁石（岸上與淺水）
+  for (let k = 0; k < 40; k++) {
+    const r = hsh("rock" + k), z = z0 + 1500 + (r % 1000) / 1000 * (WY1 - WY0), s = 2 + (r % 30) / 10;
+    if (Math.abs(z - PIER.z) < 50) continue;
+    sb.ell(shade("#8f98a3", 0.8 + (r % 25) / 100), s, s * 0.62, s * 0.9, SHORE + ((r >>> 5) % 50) - 30, 0.9, z, 0, (r >>> 3) % 6, 0);
   }
   // 貝殼、海星、漂流木
-  for (let k = 0; k < 46; k++) {
-    const r = hsh("shell" + k), a = (r % 360) * Math.PI / 180, sc = 1.1 + ((r >>> 9) % 20) / 100;
-    const x = LAKE.x + (LAKE.rx + 12) * sc * Math.cos(a), z = LAKE.y + (LAKE.rz + 12) * sc * Math.sin(a);
-    if (x > 560 && Math.abs(z - 262) < 24) continue; if (Math.hypot(x - STALL.x, z - STALL.y) < 40) continue;
-    const kind = (r >>> 4) % 3;
-    if (kind === 0) { sb.ell(["#ffd7e0", "#fff1d6", "#ffc9a8"][(r >>> 6) % 3], 1.5, 0.8, 1.2, x, 0.6, z, 0, a, 0); }
-    else if (kind === 1) { for (let q = 0; q < 5; q++) { const b2 = q * Math.PI * 2 / 5 + a; sb.ell("#ff8a5c", 1.9, 0.35, 0.65, x + Math.cos(b2) * 1.7, 0.55, z + Math.sin(b2) * 1.7, 0, -b2, 0); } sb.ball("#ff8a5c", 0.9, x, 0.7, z); }
-    else sb.box("#a98a5a", 7, 1.1, 1.3, x, 0.3, z, 0, a, 0.05);
+  for (let k = 0; k < 60; k++) {
+    const r = hsh("shell" + k), x = SHORE + 20 + (r % 170), z = 30 + ((r >>> 8) % 430), kind = (r >>> 4) % 3;
+    if (Math.abs(x - STALL.x) < 30 && Math.abs(z - STALL.y) < 24) continue;
+    if (kind === 0) sb.ell(["#ffd7e0", "#fff1d6", "#ffc9a8"][(r >>> 6) % 3], 1.5, 0.8, 1.2, x, 0.6, z, 0, r % 6, 0);
+    else if (kind === 1) { for (let q = 0; q < 5; q++) { const b2 = q * Math.PI * 2 / 5; sb.ell("#ff8a5c", 1.9, 0.35, 0.65, x + Math.cos(b2) * 1.7, 0.55, z + Math.sin(b2) * 1.7, 0, -b2, 0); } sb.ball("#ff8a5c", 0.9, x, 0.7, z); }
+    else sb.box("#a98a5a", 7, 1.1, 1.3, x, 0.3, z, 0, r % 6, 0.05);
   }
-  // 浮在海上的浮標（定位用，會隨浪上下）
-  const buoys = [];
-  [0.3, 1.1, 1.9, 2.7, 4.4, 5.3].forEach((a, k) => {
-    const bx = LAKE.x + (LAKE.rx - 14) * Math.cos(a), bz = LAKE.y + (LAKE.rz - 10) * Math.sin(a); if (Math.abs(bx - BR.x) < 32) return;
-    const b = new Bld(); b.ell(k % 2 ? "#ffffff" : "#ff4d4d", 2.4, 2.8, 2.4, 0, 0, 0); b.cyl(k % 2 ? "#ff4d4d" : "#ffffff", 2.45, 1.2, 0, -0.2, 0); b.cyl("#555", 0.3, 3, 0, 2.4, 0);
-    const m = b.mesh(MAT, false); m.position.set(bx, 1, bz); g.add(m); buoys.push([m, k]);
-  });
-  lakeAnims.push(t => buoys.forEach(([m, k]) => { m.position.y = 1 + Math.sin(t / 600 + k) * 0.7; m.rotation.z = Math.sin(t / 700 + k) * 0.15; }));
-  // 通往海灘的小徑
-  sb.box("#e2d3a2", 132, 0.3, 18, (704 + 572) / 2, 0.1, 262);
-  // 告示牌
-  sb.box("#8a5a2a", 1.6, 12, 1.6, 598, 0, 276); sb.box("#c9965a", 14, 7, 1.4, 598, 9, 276); sb.ell("#2f9fd0", 4.2, 1.8, 1, 596, 12.6, 277.2); sb.cone("#2f9fd0", 1.6, 3, 591, 11, 277.2, 0, 0, -Math.PI / 2);
-  // 沙堡
-  { const x = 596, z = 300; sb.cyl("#e8d296", 6, 4, x, 0.3, z); sb.cyl("#e8d296", 2.2, 6, x - 5, 0.3, z); sb.cyl("#e8d296", 2.2, 6, x + 5, 0.3, z); sb.cone("#e8d296", 2.4, 3, x - 5, 6.3, z); sb.cone("#e8d296", 2.4, 3, x + 5, 6.3, z); sb.box("#ff4d6d", 0.3, 5, 2, x, 7, z); }
-  // 海灘遮陽傘＋毛巾
-  [[352, 176, "#ff5a7a"], [505, 156, "#2f9fd0"], [402, 346, "#ffd24a"], [538, 322, "#7be37b"]].forEach(([x, z, col], k) => {
+  // 告示牌、沙堡
+  sb.box("#8a5a2a", 1.6, 12, 1.6, SAND_E - 14, 0, 290); sb.box("#c9965a", 16, 7, 1.4, SAND_E - 14, 9, 290); sb.ell("#2f9fd0", 4.2, 1.8, 1, SAND_E - 16, 12.6, 291.2); sb.cone("#2f9fd0", 1.6, 3, SAND_E - 21, 11, 291.2, 0, 0, -Math.PI / 2);
+  { const x = 470, z = 305; sb.cyl("#e8d296", 6, 4, x, 0.3, z); sb.cyl("#e8d296", 2.2, 6, x - 5, 0.3, z); sb.cyl("#e8d296", 2.2, 6, x + 5, 0.3, z); sb.cone("#e8d296", 2.4, 3, x - 5, 6.3, z); sb.cone("#e8d296", 2.4, 3, x + 5, 6.3, z); sb.box("#ff4d6d", 0.3, 5, 2, x, 7, z); }
+  // 遮陽傘＋毛巾
+  [[470, 140, "#ff5a7a"], [520, 330, "#2f9fd0"], [470, 380, "#ffd24a"], [560, 110, "#7be37b"], [510, 60, "#ff8a5c"], [545, 420, "#c77dff"]].forEach(([x, z, col], k) => {
     sb.cyl("#8a5a2a", 0.7, 26, x, 0, z); sb.cone(col, 14, 8, x, 22, z); sb.cone("#ffffff", 8, 4.6, x, 24.6, z); sb.ball(col, 1, x, 31, z);
-    sb.box(k % 2 ? "#ff8a5c" : "#ffffff", 18, 0.5, 9, x + 4, 0.3, z + 10, 0, 0.3, 0);
+    sb.box(k % 2 ? "#ff8a5c" : "#ffffff", 18, 0.5, 9, x - 4, 0.3, z + 10, 0, 0.3, 0);
     solids.push([x - 2, z - 2, x + 2, z + 2]);
   });
   g.add(sb.mesh());
-  // 躺椅（在遮陽傘旁）
-  [[366, 190, 0.3], [518, 170, -0.3], [414, 334, 0.2], [552, 336, -0.2]].forEach(([x, z, ry]) => {
-    const m = MODEL.deckchair.mk(S0, {}); m.position.set(x, 0, z); m.rotation.y = ry; g.add(m); solids.push([x - 9, z - 5, x + 9, z + 5]);
-  });
-
-  /* 小木橋（沿著南北方向橫跨海面，橋面拱起；角色與車子走上去會被抬高）*/
-  const bb = new Bld(), L = BR.z1 - BR.z0, Ms = 28, hAt = z => BR.peak * Math.sin(Math.PI * (z - BR.z0) / L);
-  for (let k = 0; k < Ms; k++) {
-    const za = BR.z0 + L * k / Ms, zb = BR.z0 + L * (k + 1) / Ms, zc = (za + zb) / 2, ha = hAt(za), hb = hAt(zb), hc = (ha + hb) / 2, a = Math.atan2(hb - ha, zb - za), len = (zb - za) / Math.cos(a);
-    bb.box(k % 2 ? "#b07a3e" : "#a56f34", BR.hw * 2, 1.6, len + 0.5, BR.x, hc - 0.8, zc, -a, 0, 0);
-    for (const s of [-1, 1]) {
-      bb.box("#6b4426", 2.6, 2.6, len + 0.4, BR.x + s * (BR.hw - 1.6), hc - 3.4, zc, -a, 0, 0);
-      bb.box("#7a4a22", 1.3, 1.3, len + 0.4, BR.x + s * (BR.hw - 0.8), hc + 7.2, zc, -a, 0, 0);
-      bb.box("#7a4a22", 1.0, 1.0, len + 0.4, BR.x + s * (BR.hw - 0.8), hc + 3.6, zc, -a, 0, 0);
-      if (k % 2 === 0) { bb.box("#6b4426", 1.8, 8.4, 1.8, BR.x + s * (BR.hw - 0.8), hc + 0.8, zc); bb.ball("#e8c15a", 1.3, BR.x + s * (BR.hw - 0.8), hc + 9.6, zc); }
-    }
-  }
-  for (const u of [0.3, 0.5, 0.7]) for (const s of [-1, 1]) { const z = BR.z0 + L * u; bb.cyl("#6b4426", 1.9, hAt(z) + 3.2, BR.x + s * (BR.hw - 4), -2.4, z); }
-  g.add(bb.mesh());
-
-  // 海灘的棕櫚樹、橋頭路燈
-  [60, 100, 150, 195, 240, 285].forEach((deg, k) => {
-    const a = deg * Math.PI / 180, x = LAKE.x + (LAKE.rx + 52 + (k % 2) * 12) * Math.cos(a), z = LAKE.y + (LAKE.rz + 52 + (k % 3) * 8) * Math.sin(a);
-    const m = MODEL.palm.mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.95 + (k % 3) * 0.1); g.add(m); solids.push([x - 5, z - 5, x + 5, z + 5]);
+  // 躺椅（面向大海）
+  [[452, 156], [504, 346], [452, 396], [548, 126]].forEach(([x, z]) => { const m = MODEL.deckchair.mk(S0, {}); m.position.set(x, 0, z); m.rotation.y = Math.PI / 2; g.add(m); solids.push([x - 9, z - 5, x + 9, z + 5]); });
+  // 沙灘東緣的棕櫚樹（沿著整條海灘）
+  for (let z = WY0 + 40, n = 0; z < WY1 && n < 40; z += 110, n++) {
+    if (Math.abs(z - STALL.y) < 50) continue;
+    const x = SAND_E - 26 + ((hsh("pz" + z) % 20) - 10), m = MODEL.palm.mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.95 + (n % 3) * 0.1); g.add(m); solids.push([x - 5, z - 5, x + 5, z + 5]);
     if (m.userData.upd) lakeAnims.push(m.userData.upd);
-  });
-  for (const z of [BR.z0 - 6, BR.z1 + 6]) for (const s of [-1, 1]) { const x = BR.x + s * (BR.hw + 6), m = MODEL.lamp.mk(S0, {}); m.position.set(x, 0, z); m.scale.setScalar(0.8); g.add(m); solids.push([x - 3, z - 3, x + 3, z + 3]); }
+  }
   // 魚販攤位
   g.add(stallMesh()); solids.push([STALL.x - 26, STALL.y - 12, STALL.x + 26, STALL.y + 12]);
 
-  // 海裡游來游去的魚（淺海小魚＋深海大魚）
-  ["#ff8a5c", "#ffd24a", "#e0a84a", "#9fd3e8", "#ff6a4a", "#7be3d0", "#e58aa8", "#c9b27a", "#4aa3ff", "#b57bff"].forEach((col, k) => {
-    const deep = k >= 8, m = fishMesh(col); m.scale.setScalar(deep ? 1.9 : 0.9); g.add(m);
-    const dir = k % 2 ? 1 : -1, w = 0.00022 * (1 + (k % 3) * 0.35) * dir, rr = deep ? 0.2 + (k % 2) * 0.1 : 0.3 + (k % 4) * 0.15, A = (LAKE.rx - 24) * rr, B = (LAKE.rz - 18) * rr;
-    lakeAnims.push(t => { const a = k * 0.8 + t * w; m.position.set(LAKE.x + A * Math.cos(a), deep ? 0.45 : 0.55, LAKE.y + B * Math.sin(a)); m.rotation.y = Math.atan2(-(B * Math.cos(a) * dir), -(A * Math.sin(a) * dir)); });
+  /* ── 海裡的生物與遠方的帆船 ── */
+  ["#ff8a5c", "#ffd24a", "#e0a84a", "#9fd3e8", "#ff6a4a", "#7be3d0", "#e58aa8", "#c9b27a"].forEach((col, k) => {
+    const m = fishMesh(col); m.scale.setScalar(1.1); g.add(m);
+    const dir = k % 2 ? 1 : -1, w = 0.00022 * (1 + (k % 3) * 0.35) * dir, A = 60 + (k % 4) * 35, B = 90 + (k % 3) * 50, cx = SHORE - 110 - (k % 4) * 50;
+    lakeAnims.push(t => { const a = k * 0.8 + t * w; m.position.set(cx + A * Math.cos(a), 0.26, BEACH_Z + B * Math.sin(a)); m.rotation.y = Math.atan2(-(B * Math.cos(a) * dir), -(A * Math.sin(a) * dir)); });
   });
-  // 遠處的帆船（只在橋的東側海面來回）
-  { const b = new Bld(); b.box("#8a5a2a", 14, 3, 5, 0, 0, 0); b.box("#a56f34", 10, 1.5, 6, -1, 3, 0); b.cyl("#6b4426", 0.5, 18, 0, 3, 0); b.box("#ffffff", 0.4, 14, 8, 0, 6, 0.4); b.box("#ff4d6d", 0.5, 3, 3, 0, 19, 0);
-    const boat = b.mesh(MAT, false); g.add(boat);
-    lakeAnims.push(t => { const a = t * 0.00018, dx = -20 * Math.sin(a), dz = 34 * Math.cos(a); boat.position.set(LAKE.x + 88 + 20 * Math.cos(a), 1.1 + Math.sin(t / 500) * 0.5, LAKE.y + 34 * Math.sin(a)); boat.rotation.y = Math.atan2(-dz, dx); boat.rotation.z = Math.sin(t / 650) * 0.06; }); }
+  ["#4aa3ff", "#b57bff", "#5fd3c8"].forEach((col, k) => {      // 深海大魚
+    const m = fishMesh(col); m.scale.setScalar(3); g.add(m);
+    const A = 120, B = 200, cx = SHORE - 420 - k * 140, w = 0.00012 * (k % 2 ? 1 : -1);
+    lakeAnims.push(t => { const a = k * 2 + t * w; m.position.set(cx + A * Math.cos(a), 0.26, BEACH_Z + B * Math.sin(a)); m.rotation.y = Math.atan2(-(B * Math.cos(a) * Math.sign(w)), -(A * Math.sin(a) * Math.sign(w))); });
+  });
+  const sail = (bx, bz, amp, sp, k, sc) => {
+    const b = new Bld(); b.box("#8a5a2a", 14, 3, 5, 0, 0, 0); b.box("#a56f34", 10, 1.5, 6, -1, 3, 0); b.cyl("#6b4426", 0.5, 18, 0, 3, 0); b.box("#ffffff", 0.4, 14, 8, 0, 6, 0.4); b.box("#ff4d6d", 0.5, 3, 3, 0, 19, 0);
+    const m = b.mesh(MAT, false); m.scale.setScalar(sc); g.add(m);
+    lakeAnims.push(t => { const a = t * sp + k, dz = Math.cos(a) * sp * amp; m.position.set(bx, 0.5 + Math.sin(t / 500 + k) * 0.4, bz + amp * Math.sin(a)); m.rotation.y = dz > 0 ? -Math.PI / 2 : Math.PI / 2; m.rotation.x = Math.sin(t / 650 + k) * 0.06; });
+  };
+  sail(SHORE - 330, BEACH_Z, 160, 0.00016, 0, 1.4); sail(SHORE - 620, BEACH_Z - 60, 260, 0.00011, 2, 2.2); sail(SHORE - 950, BEACH_Z + 40, 340, 0.00008, 4, 3.2);
   worldG.add(g);
 }
    
