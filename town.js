@@ -168,9 +168,9 @@ function ptBoxDist(x, y, B) {
 function keepBoxes() {
   const dm = (m, dw, dd) => [m.w ?? m.L ?? dw, m.d ?? m.W ?? dd];
   const [cw0, cd0] = dm(COURT, 170, 100), [iw, id] = dm(CIN, 260, 160), [fw, fd] = dm(HALL, 200, 150), [sw, sd] = dm(SNK, 220, 200);
-  const lx0 = LAKE.x - LAKE.rx - 40, lx1 = 724;
+  const X1 = SAND_E + 30;
   return [
-    kbox((lx0 + lx1) / 2, LAKE.y, (lx1 - lx0) / 2, LAKE.rz + 50),
+    Object.assign(kbox((X1 - 8000) / 2, 0, (X1 + 8000) / 2, 8000), { beach: true }),   // 海＋沙灘（整條西邊緣）
     kbox(COURT.cx, COURT.cz, cw0 / 2 + 60, cd0 / 2 + 70),
     kbox(CIN.cx, CIN.cz + 20, iw / 2 + 40, id / 2 + 70),
     kbox(HALL.cx, HALL.cz + 15, fw / 2 + 50, fd / 2 + 65),
@@ -200,7 +200,7 @@ function layoutTown(n) {
   const mk = a => { a.onPt = addPt; addPt(a.pts[0], a); return a; };
   spokes.forEach(mk);
   const blockedPt = (a, x, y, s) => {
-    for (const B of KEEP) if (ptBoxDist(x, y, B) < EDGE + 16) return true;
+    for (const B of KEEP) if (!B.beach && ptBoxDist(x, y, B) < EDGE + 16) return true;
     const cx = Math.floor(x / 300), cy = Math.floor(y / 300);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const b = LG.get((cx + i) * 100003 + cy + j); if (b) for (const L of b) if (ptBoxDist(x, y, L.box) < (L.arm === a ? EDGE - 22 : EDGE + 14)) return true; }
     const gx = Math.floor(x / 100), gy = Math.floor(y / 100);
@@ -757,8 +757,9 @@ for (const a of arms) {
       [[PLAZA.x + RING_OUT + 3, PLAZA.y], [TRAIL_X, PLAZA.y]],
       [[TRAIL_X, PLAZA.y], [TRAIL_X, CIN_STAND.y + 4], [CIN.cx, CIN_STAND.y + 4]],
       [[TRAIL_X, PLAZA.y], [TRAIL_X, COURT.cz], [COURT.cx - COURT.L / 2 - 14, COURT.cz]],
-      [[PLAZA.x - D45, PLAZA.y - D45], [PLAZA.x - D45 - 30, PLAZA.y - D45 - 30], [LAKE.x + 264, PLAZA.y - D45 - 30], [LAKE.x + 264, FRU_Z], [HALL.cx, FRU_Z]],
+      [[PLAZA.x - D45, PLAZA.y - D45], [PLAZA.x - D45 - 30, PLAZA.y - D45 - 30], [TRAIL_W, PLAZA.y - D45 - 30], [TRAIL_W, PLAZA.y - D45 - 30], [HALL.cx, FRU_Z]],
       [[TRAIL_X, COURT.cz], [TRAIL_X, SNK_Z], [SNK_STAND.x, SNK_Z], [SNK_STAND.x, SNK_STAND.y]]
+      [[SAND_E + 40, BEACH_Z], [SAND_E + 130, BEACH_Z]]
     ];
     const TW_ = 24, trailLamps = [];
     trails.forEach(pts => {
@@ -789,10 +790,10 @@ for (const a of arms) {
       for (let a = 0; a < 8; a++) { const t = a * Math.PI / 4 + Math.PI / 8; lp.push({ x: PLAZA.x + Math.cos(t) * 178, z: PLAZA.y + Math.sin(t) * 178 }); }
       lp.push({ x: PLAZA.x, z: PLAZA.y - 10 }, { x: NPC_STAND.x - 30, z: 336 }, { x: NPC_STAND.x + 30, z: 336 });
       trailLamps.forEach(p => lp.push(p));
-      [[CIN.cx - 116, 168], [CIN.cx + 132, 150], [COURT.cx - 80, COURT.cz + 67], [COURT.cx + 80, COURT.cz + 67], [HALL.cx - 75, HALL.cz + 57], [HALL.cx + 75, HALL.cz + 57], [HALL.cx, HALL.cz - 45], [590, 170], [590, 330], [290, 170], [290, 330], [440, 120], [440, 380]].forEach(([x, z]) => lp.push({ x, z }));
+      [[CIN.cx - 116, 168], [CIN.cx + 132, 150], [COURT.cx - 80, COURT.cz + 67], [COURT.cx + 80, COURT.cz + 67], [HALL.cx - 75, HALL.cz + 57], [HALL.cx + 75, HALL.cz + 57], [HALL.cx, HALL.cz - 45], [SAND_E + 20, 80], [SAND_E + 20, 200], [SAND_E + 20, 320], [SAND_E + 20, 440], [500, 150], [500, 350]].forEach(([x, z]) => lp.push({ x, z }));
       lamps.setPoints(lp);
       lamps.setRoad(arms.map(a => a.rd.map(p => ({ x: p.x, z: p.y }))));
-      lamps.setSpots([{ x: PLAZA.x, z: PLAZA.y, r: 250 }, { x: COURT.cx, z: COURT.cz, r: 170 }, { x: CIN.cx, z: CIN.cz + 40, r: 190 }, { x: HALL.cx, z: HALL.cz + 20, r: 150 }, { x: NPC_STAND.x, z: 312, r: 110 }, { x: 436, z: 250, r: 210 }, { x: SNK.cx, z: SNK.cz, r: 220 }]);
+      lamps.setSpots([{ x: PLAZA.x, z: PLAZA.y, r: 250 }, { x: COURT.cx, z: COURT.cz, r: 170 }, { x: CIN.cx, z: CIN.cz + 40, r: 190 }, { x: HALL.cx, z: HALL.cz + 20, r: 150 }, { x: NPC_STAND.x, z: 312, r: 110 }, { x: SAND_E - 60, z: BEACH_Z, r: 260 }, { x: SNK.cx, z: SNK.cz, r: 220 }]);
     }
 
     /* 廣場：公共會議室與周圍的樹（四條街的出口不種樹） */
@@ -810,18 +811,18 @@ for (const a of arms) {
 
     /* 風景湖 */
     buildLake(solids);
-    for (let j = Math.floor((LAKE.y - LAKE.rz - 8 - WY0) / CS); j <= Math.ceil((LAKE.y + LAKE.rz + 8 - WY0) / CS); j++) for (let i = Math.floor((LAKE.x - LAKE.rx - 8 - WX0) / CS); i <= Math.ceil((LAKE.x + LAKE.rx + 8 - WX0) / CS); i++) {
-      const cx = WX0 + i * CS + CS / 2, cz = WY0 + j * CS + CS / 2, ex = (cx - LAKE.x) / (LAKE.rx + 3), ez = (cz - LAKE.y) / (LAKE.rz + 3);
-      if (ex * ex + ez * ez < 1 && Math.abs(cx - BR.x) > 19) grid[j * GWc + i] = 1;
+        // 海：岸線以西不能走（棧橋除外）
+    for (let j = 0; j < GHc; j++) for (let i = 0; i < GWc; i++) {
+      const cx = WX0 + i * CS + CS / 2, cz = WY0 + j * CS + CS / 2;
+      if (cx < SHORE - 6 && !pierCell(cx, cz)) grid[j * GWc + i] = 1;
     }
-    [20, 75, 135, 205, 255, 315].forEach(deg => {
-      const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-      fishSpots.push({ fishspot: 1, name: "湖畔釣魚點", sx: LAKE.x + (LAKE.rx + 16) * ca, sy: LAKE.y + (LAKE.rz + 16) * sa, wx: LAKE.x + (LAKE.rx - 30) * ca, wy: LAKE.y + (LAKE.rz - 24) * sa });
-    });
-    fishSpots.push({ fishspot: 1, name: "小木橋釣魚點", sx: BR.x - 13, sy: LAKE.y, wx: BR.x - 50, wy: LAKE.y }, { fishspot: 1, name: "小木橋釣魚點", sx: BR.x + 13, sy: LAKE.y, wx: BR.x + 50, wy: LAKE.y });
-    fishSpots.forEach(s => { s.fx = s.sx; s.fz = s.sy; s.r = 14; addMarker(s, 20); });
+    // 釣魚點：沙灘岸邊、棧橋兩側、棧橋盡頭
+    [90, -90, 170, -170, 250, -250].forEach(dz => fishSpots.push({ fishspot: 1, name: "海灘釣魚點", sx: SHORE + 6, sy: BEACH_Z + dz, wx: SHORE - 50, wy: BEACH_Z + dz }));
+    for (let x = SHORE - 60; x > SHORE - PIER.len + 60; x -= 70) [-1, 1].forEach(s => fishSpots.push({ fishspot: 1, name: "棧橋釣魚點", sx: x, sy: BEACH_Z + s * (PIER.hw - 5), wx: x, wy: BEACH_Z + s * (PIER.hw + 46) }));
+    { const ex = SHORE - PIER.len + 12; [-1, 0, 1].forEach(s => fishSpots.push({ fishspot: 1, name: "棧橋盡頭釣魚點", sx: ex, sy: BEACH_Z + s * 26, wx: ex - 60, wy: BEACH_Z + s * 34 })); }
+     fishSpots.forEach(s => { s.fx = s.sx; s.fz = s.sy; s.r = 14; addMarker(s, 20); });
     stallOb = { stall: 1, sx: STALL.x, sy: STALL.y + 28, fx: STALL.x, fz: STALL.y, r: 20 }; addMarker(stallOb, 40);
-    houseLabels.push({ el: mkLabel("🏖 深海海灘釣魚區", "obj"), x: LAKE.x, y: 26, z: LAKE.y }, { el: mkLabel("🐟 魚販", "obj"), x: STALL.x, y: 40, z: STALL.y });
+    houseLabels.push({ el: mkLabel("🏖 深海海灘釣魚區", "obj"), x: SHORE + 40, y: 30, z: BEACH_Z + 70 }, { el: mkLabel("🐟 魚販", "obj"), x: STALL.x, y: 40, z: STALL.y });
      
     /* 各場館：重新登記碰撞、點擊區、箭頭與名牌（本體 3D 模型是各自的群組，不隨 build 重建） */
     [courtReg, fruReg, npcReg, cinReg, snkReg, hpReg].forEach((reg, ri) => {
