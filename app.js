@@ -211,8 +211,10 @@ if (auth) getRedirectResult(auth).catch(e => { $("loginError").textContent = aut
 async function loadAll() {
   isAdmin = isAdminUser(currentUser);
   const uid = currentUser.uid;
-  const [p, c, pr, n, a, ac] = await Promise.all([
-    getDoc(doc(db, "users", uid)),
+  // 先讀自己的會員資料：被管理員暫停的帳號不再往下載入任何內容
+  const p = await getDoc(doc(db, "users", uid));
+  if (!isAdmin && p.exists() && p.data().suspended === true) { const err = new Error("suspended"); err.code = "suspended"; throw err; }
+  const [c, pr, n, a, ac] = await Promise.all([
     getDocs(query(collection(db, "categories"), orderBy("createdAt", "asc"))),
     getDocs(collection(db, "users", uid, "progress")),
     getDocs(collection(db, "users", uid, "notes")),
@@ -290,7 +292,7 @@ function setView(name, keep = false) {
   if (!keep) window.scrollTo({ top: 0 });
 }
 
-$("refreshBtn").addEventListener("click", async () => { try { await reload(false); toast("資料已更新"); } catch (e) { console.error(e); toast("更新失敗：" + (e.code || e.message)); } });
+$("refreshBtn").addEventListener("click", async () => { try { await reload(false); toast("資料已更新"); } catch (e) { console.error(e); if (e.code === "suspended") { forceSuspendedLogout(); return; } toast("更新失敗：" + (e.code || e.message)); } });
 document.querySelectorAll(".nav-item").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
 document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => setView(b.dataset.goto)));
 // 首頁「今日任務」卡：找任務官小喵（切到遊戲，走到住宅區的任務官旁邊）
@@ -301,7 +303,28 @@ function loadErrorText(e) {
   if (e?.code === "unavailable" || e?.code === "failed-precondition") return "已登入，但連不上 Firestore：請確認已在 Firebase 建立 Firestore Database，且網路正常。";
   return "已登入，但讀取資料失敗：" + (e?.code || e?.message || "未知錯誤");
 }
+/* ───────────── 帳號停權 ─────────────
+   管理員在後台「會員停權」把 users/{uid}.suspended 設為 true：下次登入或重新整理就會被登出；
+   已登入的人每 5 分鐘（或切回這個分頁時）會自動檢查一次。Firestore Rules 也會同步擋住內容讀取。 */
+const SUSPENDED_MSG = "你的帳號已被管理員暫停使用，如有疑問請聯絡管理員。";
+let susTimer = null;
+async function forceSuspendedLogout() {
+  clearInterval(susTimer); susTimer = null;
+  await sess.stop().catch(() => {});
+  try { await signOut(auth); } catch (_) {}
+  $("loginError").textContent = SUSPENDED_MSG; toast(SUSPENDED_MSG);
+}
+async function kickIfSuspended() {
+  if (!currentUser || isAdmin || !db) return;
+  try {
+    const p = await getDoc(doc(db, "users", currentUser.uid));
+    if (p.exists() && p.data().suspended === true) await forceSuspendedLogout();
+  } catch (e) { if (e?.code === "permission-denied") console.warn("停權檢查失敗", e.code); }
+}
+function startSuspendWatch() { clearInterval(susTimer); susTimer = setInterval(kickIfSuspended, 5 * 60 * 1000); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) kickIfSuspended(); });
 function resetState() {
+  clearInterval(susTimer); susTimer = null;
   game.reset();
   sess.stop();
   closeModal(true); closeReader();
@@ -311,9 +334,10 @@ function resetState() {
 if (auth) onAuthStateChanged(auth, async user => {
   if (!user) { resetState(); return; }
   currentUser = user;
-  try { await reload(true); $("loginError").textContent = ""; sess.start(user); }
+  try { await reload(true); $("loginError").textContent = ""; sess.start(user); startSuspendWatch(); }
   catch (e) {
     console.error(e);
+    if (e.code === "suspended") { await forceSuspendedLogout(); return; }
     $("appShell").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
     $("loginError").textContent = loadErrorText(e);
     toast("讀取資料失敗");
@@ -350,6 +374,72 @@ function renderDaily() {
   const coin = d.goal > 0 ? `🏡 賺 coin 擴建家園：今天已賺 ${d.earned} / ${d.goal} coin${d.earned >= d.goal ? " ✅" : ""}` : "";
   $("dailyFoot").textContent = [coin, d.allDone ? "🎮 學習任務全部完成：今天所有遊戲無限玩！" : ""].filter(Boolean).join("　");
 }
+/* ───────────── 首頁公告輪播（每 5 秒換下一則；有照片就顯示照片，點照片可進站內分頁或站外連結） ───────────── */
+const ANN_EVERY_MS = 5000;
+let annTimer = null, annIdx = 0;
+(function injectAnnCss() {
+  if (document.getElementById("annCss")) return;
+  const st = document.createElement("style"); st.id = "annCss";
+  st.textContent = `
+.ann-carousel{position:relative;margin:0 0 17px;border-radius:20px;overflow:hidden;aspect-ratio:16/7;min-height:170px;background:#172235;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.14);touch-action:pan-y}
+.ann-slide{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .6s ease;display:flex;align-items:flex-end;background:linear-gradient(135deg,#172235,#33507a)}
+.ann-slide.on{opacity:1;pointer-events:auto}
+.ann-slide.link{cursor:pointer}
+.ann-slide img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ann-shade{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.68),rgba(0,0,0,0) 62%)}
+.ann-text{position:relative;padding:18px 22px 34px;max-width:100%}
+.ann-text b{display:block;font-size:clamp(17px,3.4vw,26px);line-height:1.3;text-shadow:0 1px 6px rgba(0,0,0,.45)}
+.ann-text small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:6px;font-size:clamp(12px,2.2vw,15px);opacity:.92;text-shadow:0 1px 4px rgba(0,0,0,.45);white-space:pre-line}
+.ann-chip{position:absolute;top:12px;left:14px;z-index:3;font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:rgba(0,0,0,.45);backdrop-filter:blur(4px)}
+.ann-go{position:absolute;top:12px;right:14px;z-index:3;font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(201,164,94,.92);color:#172235;font-weight:700;pointer-events:none}
+.ann-dots{position:absolute;left:0;right:0;bottom:10px;z-index:3;display:flex;justify-content:center;gap:7px}
+.ann-dots button{width:8px;height:8px;border-radius:99px;border:0;padding:0;background:rgba(255,255,255,.5);cursor:pointer;transition:width .25s}
+.ann-dots button.on{width:22px;background:#fff}
+.ann-arrow{position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:34px;height:34px;border-radius:50%;border:0;background:rgba(0,0,0,.4);color:#fff;font-size:18px;cursor:pointer;display:none}
+.ann-arrow.l{left:10px}.ann-arrow.r{right:10px}
+@media(hover:hover){.ann-carousel:hover .ann-arrow{display:block}}
+@media(max-width:600px){.ann-carousel{aspect-ratio:16/9;border-radius:16px}.ann-text{padding:14px 16px 30px}}`;
+  document.head.appendChild(st);
+})();
+function annOpen(a) {
+  if (a.linkType === "view" && VIEW_TITLES[a.linkView]) { setView(a.linkView); return; }
+  if (a.linkType === "url" && /^https:\/\/[^\s]+$/i.test(a.linkUrl || "")) window.open(a.linkUrl, "_blank", "noopener,noreferrer");
+}
+function annShow(i) {
+  const box = $("annCarousel"), slides = box.querySelectorAll(".ann-slide"), dots = box.querySelectorAll(".ann-dots button");
+  if (!slides.length) return;
+  annIdx = (i + slides.length) % slides.length;
+  slides.forEach((s, k) => s.classList.toggle("on", k === annIdx));
+  dots.forEach((d, k) => d.classList.toggle("on", k === annIdx));
+}
+function annStart() {
+  clearInterval(annTimer); annTimer = null;
+  const box = $("annCarousel"); if (!box || box.querySelectorAll(".ann-slide").length < 2) return;
+  annTimer = setInterval(() => { if (currentView === "home" && !document.hidden) annShow(annIdx + 1); }, ANN_EVERY_MS);
+}
+function renderAnnCarousel() {
+  const box = $("annCarousel"); if (!box) return;
+  clearInterval(annTimer); annTimer = null;
+  const list = announcements.filter(a => a.title || a.image);
+  if (!list.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  box.classList.remove("hidden");
+  const slide = (a, k) => {
+    const link = (a.linkType === "view" && VIEW_TITLES[a.linkView]) || (a.linkType === "url" && /^https:\/\/[^\s]+$/i.test(a.linkUrl || ""));
+    return `<div class="ann-slide${link ? " link" : ""}${k === 0 ? " on" : ""}" data-i="${k}">${a.image ? `<img src="${esc(a.image)}" alt="${esc(a.title || "公告")}">` : ""}<div class="ann-shade"></div>${link ? '<span class="ann-go">查看 →</span>' : ""}<div class="ann-text"><b>${esc(a.title)}</b>${a.body ? `<small>${esc(a.body)}</small>` : ""}</div></div>`;
+  };
+  box.innerHTML = `<span class="ann-chip">📢 最新公告</span>${list.map(slide).join("")}`
+    + (list.length > 1 ? `<button type="button" class="ann-arrow l" aria-label="上一則">‹</button><button type="button" class="ann-arrow r" aria-label="下一則">›</button><div class="ann-dots">${list.map((_, k) => `<button type="button" aria-label="第 ${k + 1} 則"${k === 0 ? ' class="on"' : ""}></button>`).join("")}</div>` : "");
+  annIdx = 0;
+  box.querySelectorAll(".ann-slide").forEach((el, k) => el.onclick = () => annOpen(list[k]));
+  box.querySelectorAll(".ann-dots button").forEach((d, k) => d.onclick = ev => { ev.stopPropagation(); annShow(k); annStart(); });
+  box.querySelector(".ann-arrow.l")?.addEventListener("click", ev => { ev.stopPropagation(); annShow(annIdx - 1); annStart(); });
+  box.querySelector(".ann-arrow.r")?.addEventListener("click", ev => { ev.stopPropagation(); annShow(annIdx + 1); annStart(); });
+  // 手機左右滑動切換
+  let x0 = null;
+  box.ontouchstart = ev => { x0 = ev.touches[0].clientX; };
+  box.ontouchend = ev => { if (x0 === null) return; const dx = ev.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 40) { annShow(annIdx + (dx < 0 ? 1 : -1)); annStart(); } };
+  annStart();
+}
 function renderHome() {
   const s = lessonStats();
   $("overallPercent").textContent = s.percent + "%"; $("overallBar").style.width = s.percent + "%";
@@ -358,11 +448,7 @@ function renderHome() {
   const cont = lessons.filter(l => progressFor(l.id).percent > 0 && !progressFor(l.id).completed)
     .sort((a, b) => secs(progressFor(b.id).updatedAt) - secs(progressFor(a.id).updatedAt)).slice(0, 4);
   $("continueList").innerHTML = cont.length ? cont.map(l => `<div class="lesson-row"><div class="lesson-thumb">${l.type === "mp3" ? "♫" : "✧"}</div><div class="lesson-row-main"><b>${esc(l.title)}</b><small>${esc(catName(l.categoryId))}</small></div><div class="mini-progress"><small>${progressFor(l.id).percent || 0}%</small><div class="progress-track"><i style="width:${progressFor(l.id).percent || 0}%"></i></div></div><button class="mini-btn" data-open="${esc(l.id)}">繼續</button></div>`).join("") : "<div class='empty-state'>目前還沒有學習紀錄。</div>";
-  $("newList").innerHTML = announcements.slice(0, 3).map(a => `<div class="new-row"><div class="lesson-thumb">✦</div><div class="lesson-row-main"><b>${esc(a.title)}</b><small>${esc(a.body)}</small></div></div>`).join("")
-    || [...lessons].sort(byCreated).slice(-3).reverse().map(l => `<div class="new-row"><div class="lesson-thumb">${l.type === "mp3" ? "♫" : "✧"}</div><div class="lesson-row-main"><b>${esc(l.title)}</b><small>${esc(catName(l.categoryId))}</small></div><span class="new-badge">NEW</span></div>`).join("")
-    || "<div class='empty-state'>目前沒有新課程。</div>";
-  $("homeCategories").innerHTML = ["mp3", "nutrition"].map(type => categoryCardHtml(categories.filter(c => c.type === type), true)).join("") || "<div class='empty-state'>目前沒有可瀏覽的分類。</div>";
-  bindCategoryCards();
+  renderAnnCarousel();
   $("continueList").querySelectorAll("[data-open]").forEach(b => b.onclick = () => openLesson(b.dataset.open));
   renderDaily();
 }
@@ -972,7 +1058,7 @@ async function loadAdmin() {
   });
 
   // 公告
-  $("announcementAdminList").innerHTML = announcements.map(a => `<div class="admin-item"><div><b>${esc(a.title)}</b><small>${esc(a.body)}</small></div><button class="mini-btn danger" data-delannounce="${esc(a.id)}">刪除</button></div>`).join("");
+  $("announcementAdminList").innerHTML = announcements.map(a => `<div class="admin-item">${a.image ? `<img src="${esc(a.image)}" alt="" style="width:72px;height:32px;object-fit:cover;border-radius:6px;margin-right:10px;flex:none">` : ""}<div style="flex:1;min-width:0"><b>${esc(a.title)}</b><small>${esc(a.body)}${a.linkType === "view" ? "（連結：站內分頁）" : a.linkType === "url" ? "（連結：站外網址）" : ""}</small></div><button class="mini-btn danger" data-delannounce="${esc(a.id)}">刪除</button></div>`).join("");
   $("announcementAdminList").querySelectorAll("[data-delannounce]").forEach(b => b.onclick = async () => {
     if (!confirm("確定刪除這則公告？")) return;
     await run(async () => { await deleteDoc(doc(db, "announcements", b.dataset.delannounce)); await reload(false); }, "公告已刪除");
@@ -1098,6 +1184,38 @@ $("siteAccessForm")?.addEventListener("submit", async ev => {
 });
 $("saReload")?.addEventListener("click", () => renderSiteAccessAdmin());
 
+/* ───────────── 管理員：會員停權 ───────────── */
+let susUsers = [];
+async function renderSuspendAdmin() {
+  const box = $("susList"); if (!box) return;
+  box.innerHTML = '<div class="empty-state">載入中…</div>';
+  try {
+    const snap = await getDocs(collection(db, "users"));
+    susUsers = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(u => String(u.email || "").toLowerCase() !== ADMIN_EMAIL.toLowerCase());
+    paintSuspend();
+  } catch (e) { console.error(e); box.innerHTML = "<div class='empty-state'>讀取會員失敗：" + esc(e.code || e.message) + "</div>"; }
+}
+function paintSuspend() {
+  const box = $("susList"), q = ($("susSearch").value || "").trim().toLowerCase();
+  $("susCount").textContent = susUsers.filter(u => u.suspended === true).length + " 人已停權";
+  const list = susUsers
+    .filter(u => !q || String(u.email || "").toLowerCase().includes(q) || String(u.name || "").toLowerCase().includes(q))
+    .sort((x, y) => (y.suspended === true) - (x.suspended === true) || String(x.email || "").localeCompare(String(y.email || "")));
+  box.innerHTML = list.length ? list.map(u => `<div class="lesson-row" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid rgba(128,128,128,.2)"><div style="min-width:0"><b>${esc(u.name || "（未填姓名）")}</b>${u.suspended === true ? ' <span class="new-badge" style="background:#c0392b;color:#fff">已停權</span>' : ""}<br><small>${esc(u.email || u.id)}</small></div><button type="button" class="btn ${u.suspended === true ? "btn-primary" : "btn-ghost"} btn-small" data-sus="${esc(u.id)}" data-to="${u.suspended === true ? "0" : "1"}">${u.suspended === true ? "恢復" : "暫停"}</button></div>`).join("") : '<div class="empty-state">找不到符合的會員。</div>';
+  box.querySelectorAll("[data-sus]").forEach(b => b.onclick = async () => {
+    const u = susUsers.find(x => x.id === b.dataset.sus); if (!u) return;
+    const on = b.dataset.to === "1";
+    if (!confirm(on ? `確定暫停「${u.name || u.email}」？對方將無法使用學習平台。` : `確定恢復「${u.name || u.email}」的使用資格？`)) return;
+    const ok = await run(async () => {
+      await updateDoc(doc(db, "users", u.id), on ? { suspended: true, suspendedAt: Date.now() } : { suspended: false });
+      u.suspended = on;
+    }, on ? "已暫停此會員" : "已恢復此會員");
+    if (ok) paintSuspend();
+  });
+}
+$("susSearch")?.addEventListener("input", () => paintSuspend());
+$("susReload")?.addEventListener("click", () => renderSuspendAdmin());
+
 $("reloadAdminContent").onclick = () => run(() => reload(false), "已重新整理");
 document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-admin-tab]").forEach(x => x.classList.toggle("active", x === b));
@@ -1106,6 +1224,7 @@ document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   if (b.dataset.adminTab === "game") game.renderAdmin();
   if (b.dataset.adminTab === "sessions") sess.renderAdmin();
   if (b.dataset.adminTab === "siteaccess") renderSiteAccessAdmin();
+  if (b.dataset.adminTab === "suspend") renderSuspendAdmin();
 });
 // 封面圖片：在瀏覽器內縮小成最長邊 420px 的 JPEG，直接存進 Firestore（免費、不需要 Firebase Storage）
 function fileToCover(file) {
@@ -1140,11 +1259,50 @@ $("bookForm").onsubmit = async e => {
     form.reset(); bookCoverData = ""; $("bookCoverPreview").classList.add("hidden"); await reload(false);
   }, "書本已新增");
 };
+// 公告照片：縮成最寬 1200px 的 JPEG，存進 Firestore（單一文件需小於 1MB，所以會自動壓到約 600KB 以內）
+function fileToBanner(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 1200 / img.width), w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      let out = "";
+      for (const q of [0.82, 0.7, 0.58, 0.45]) { out = c.toDataURL("image/jpeg", q); if (out.length <= 600000) break; }
+      if (out.length > 800000) reject(new Error("這張圖片太大，請換小一點的圖片")); else resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("無法讀取這張圖片")); };
+    img.src = url;
+  });
+}
+let announceImageData = "";
+$("announcementImageFile").addEventListener("change", async () => {
+  const f = $("announcementImageFile").files[0], pv = $("announcementImagePreview"); announceImageData = "";
+  if (!f) { pv.classList.add("hidden"); return; }
+  try { announceImageData = await fileToBanner(f); pv.src = announceImageData; pv.classList.remove("hidden"); }
+  catch (e) { toast(e.message); $("announcementImageFile").value = ""; pv.classList.add("hidden"); }
+});
+$("announcementLinkType").addEventListener("change", () => {
+  const t = $("announcementLinkType").value;
+  $("announcementViewWrap").classList.toggle("hidden", t !== "view");
+  $("announcementUrlWrap").classList.toggle("hidden", t !== "url");
+});
 $("announcementForm").onsubmit = async e => {
   e.preventDefault(); const form = e.target;
+  const linkType = $("announcementLinkType").value, data = { title: $("announcementTitle").value.trim(), body: $("announcementBody").value.trim(), createdAt: serverTimestamp() };
+  if (announceImageData) data.image = announceImageData;
+  if (linkType === "view") { data.linkType = "view"; data.linkView = $("announcementView").value; }
+  else if (linkType === "url") {
+    const u = $("announcementUrl").value.trim();
+    if (!/^https:\/\/[^\s]+$/i.test(u)) { toast("站外連結必須是 https 開頭的完整網址"); return; }
+    data.linkType = "url"; data.linkUrl = u;
+  }
   await run(async () => {
-    await addDoc(collection(db, "announcements"), { title: $("announcementTitle").value.trim(), body: $("announcementBody").value.trim(), createdAt: serverTimestamp() });
-    form.reset(); await reload(false);
+    await addDoc(collection(db, "announcements"), data);
+    form.reset(); announceImageData = ""; $("announcementImagePreview").classList.add("hidden");
+    $("announcementViewWrap").classList.add("hidden"); $("announcementUrlWrap").classList.add("hidden");
+    await reload(false);
   }, "公告已發布");
 };
 applyLessonTypeUI();

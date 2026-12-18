@@ -13,6 +13,15 @@ service cloud.firestore {
         && request.auth.token.email == "diabolo.weien@gmail.com";
     }
 
+    // 被管理員暫停的帳號（users/{uid}.suspended == true）。管理員自己不會被暫停。
+    // 只有管理員能寫 suspended 欄位；學員不能自己解除（users 的 update 規則只允許改 name／photoURL／lastSeen）。
+    function isSuspended() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) == true;
+    }
+    function notSuspended() { return isAdmin() || !isSuspended(); }
+
     // 已被管理員核准的會員（users/{uid}.status == "approved"）
     function isApprovedMember() {
       return signedIn()
@@ -154,7 +163,7 @@ service cloud.firestore {
     // 管理員可寫入任何欄位（包含 spot 場景位置、decoAds 裝潢廣告分類）
     match /categories/{categoryId} {
       // 登入者可看到分類名稱與簡介；真正的課程內容由 lessons 規則把關
-      allow read: if signedIn();
+      allow read: if signedIn() && notSuspended();
       allow create, update, delete: if isAdmin();
     }
 
@@ -183,7 +192,7 @@ service cloud.firestore {
       // 若沒有這一行，整批列表查詢會因為規則無法預先證明而被拒絕。
       // 管理員可寫任何欄位（含電影院加入課程時的 showId）。
       allow read: if isAdmin()
-        || (signedIn() && canReadCategory(resource.data.categoryId));
+        || (signedIn() && notSuspended() && canReadCategory(resource.data.categoryId));
       allow create, update, delete: if isAdmin();
     }
 
@@ -192,7 +201,7 @@ service cloud.firestore {
       // 管理員、已核准會員可讀全部；其他登入者只能讀「不需審核」的書
       // （前端對未核准會員會加上 where("requiresApproval","==",false) 查詢）
       allow read: if isAdmin()
-        || (signedIn() && (approved() || resource.data.get('requiresApproval', false) != true));
+        || (signedIn() && notSuspended() && (approved() || resource.data.get('requiresApproval', false) != true));
       allow create, update, delete: if isAdmin();
     }
 
@@ -275,7 +284,7 @@ service cloud.firestore {
     //   dur   : 片長（分鐘，0＝不指定，由播放器自行判斷結束）
     // 所有登入者可讀（電影院要顯示場次與自動播放）；只有管理員能新增／修改／刪除。
     match /cinemaShows/{showId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && notSuspended();
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(["title", "src", "start", "dur", "createdAt"])
         && request.resource.data.title is string
@@ -300,7 +309,7 @@ service cloud.firestore {
     //   t     : 加入時間（毫秒時間戳，決定播放順序）
     // 所有登入者可讀；只有管理員能新增／修改／刪除。
     match /townMusic/{trackId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && notSuspended();
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(["zone", "title", "src", "t"])
         && request.resource.data.zone in ["town", "plaza", "lake", "court", "fruity", "cinema"]
@@ -511,7 +520,7 @@ service cloud.firestore {
 
     // ───────── 公告 ─────────
     match /announcements/{announcementId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && notSuspended();
       allow create, update, delete: if isAdmin();
     }
   }
