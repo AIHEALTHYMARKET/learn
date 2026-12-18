@@ -142,6 +142,7 @@ if (!configMissing) { const app = initializeApp(firebaseConfig); auth = getAuth(
 /* ───────────── 狀態 ───────────── */
 let currentUser = null, isAdmin = false, profile = null;
 let categories = [], lessons = [], progressMap = {}, notes = [], announcements = [], books = [], accessMap = {};
+let siteAccess = { follow: false, sites: [] };
 let currentCategory = null, currentView = "home";
 let activeLesson = null, audioEl = null, ytPlayer = null, ytTimer = null, lastSaveAt = 0, lastSavedPos = -1;
 
@@ -249,6 +250,7 @@ async function loadAll() {
   // 遊戲資料：失敗（例如 Rules 尚未更新）不影響其他功能
     await game.load(currentUser, isAdmin).catch(e => console.warn("遊戲載入失敗", e.code || e.message));
   await mergeCinemaWatch().catch(e => console.warn("電影院進度帶入失敗", e.code || e.message));
+  await loadSiteAccess().catch(e => console.warn("網站入口權限讀取失敗（Firestore Rules 可能尚未更新）", e.code || e.message));
 }
 
 function renderShell(reset) {
@@ -267,7 +269,7 @@ function renderShell(reset) {
 // 讀取資料並重畫目前畫面（管理員新增／刪除後不會被踢回首頁）
 async function reload(reset = false) { await loadAll(); renderShell(reset); }
 
-const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "視頻課程", reading: "閱讀", game: "辦公室遊戲", notes: "我的筆記", admin: "管理員後台" };
+const VIEW_TITLES = { home: "學習總覽", mp3: "MP3 聆聽學習", nutrition: "視頻課程", reading: "閱讀", game: "辦公室遊戲", notes: "我的筆記", sites: "網站入口", admin: "管理員後台" };
 function setView(name, keep = false) {
   if (name === "admin" && !isAdmin) name = "home";
   currentView = name;
@@ -283,6 +285,7 @@ function setView(name, keep = false) {
   else if (name === "reading") renderBooks();
   else if (name === "game") game.render();
   else if (name === "notes") renderNotes();
+  else if (name === "sites") renderSites();
   else if (name === "admin") loadAdmin();
   if (!keep) window.scrollTo({ top: 0 });
 }
@@ -302,7 +305,7 @@ function resetState() {
   game.reset();
   sess.stop();
   closeModal(true); closeReader();
-  currentUser = null; isAdmin = false; profile = null; categories = []; lessons = []; progressMap = {}; notes = []; announcements = []; books = []; accessMap = {}; currentCategory = null; currentView = "home";
+  currentUser = null; isAdmin = false; profile = null; categories = []; lessons = []; progressMap = {}; notes = []; announcements = []; books = []; accessMap = {}; siteAccess = { follow: false, sites: [] }; currentCategory = null; currentView = "home";
   $("appShell").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
 }
 if (auth) onAuthStateChanged(auth, async user => {
@@ -1013,6 +1016,88 @@ async function loadAdmin() {
     });
   } catch (e) { console.error(e); $("pendingMembers").innerHTML = "<div class='empty-state'>讀取會員失敗：" + esc(e.code || e.message) + "</div>"; }
 }
+
+/* ───────────── 網站入口（串連所有網站） ─────────────
+   gate：public＝所有登入者；follow＝跟進學員名單（followMembers）內的人；access＝管理員在「網站權限」輸入的 Email（siteAccess）。
+   管理員固定看得到全部。注意：這裡只控制「按鈕是否出現」，各網站本身仍要保留自己的登入／權限檢查。 */
+const SITES = [
+  { id: "unfinished", group: "活動報名", icon: "🎫", name: "Unfinished 活動報名", desc: "Unfinished 主辦的活動報名頁面。", url: "https://aihealthymarket.github.io/special-event-forYOU/unfinished.html", gate: "public" },
+  { id: "bs", group: "活動報名", icon: "🎟️", name: "Bs 活動報名", desc: "Bs 主辦的活動報名頁面。", url: "https://aihealthymarket.github.io/special-event-forYOU/index.html", gate: "public" },
+  { id: "gym", group: "學員工具", icon: "💪", name: "健身打卡", desc: "每日健身打卡與紀錄。", url: "https://gainmusle.netlify.app", gate: "public" },
+  { id: "follow", group: "學員工具", icon: "🤝", name: "跟進網站", desc: "跟進學員專屬網站。", url: "https://aihealthymarket.github.io/follow", gate: "follow" },
+  { id: "recog", group: "管理工具", icon: "🏅", name: "表揚登記", desc: "表揚登記網站（僅限授權帳號）。", url: "https://aihealthymarket.github.io/bsrecog/index.html", gate: "access" },
+  { id: "intro", group: "管理工具", icon: "🎤", name: "說明會管理後台", desc: "說明會管理與發展者後台（僅限授權帳號）。", url: "https://aihealthymarket.github.io/intro?dev", gate: "access" }
+];
+(function injectSiteCss() {
+  if (document.getElementById("siteCardCss")) return;
+  const st = document.createElement("style"); st.id = "siteCardCss";
+  st.textContent = `
+.site-group{margin:0 0 22px}
+.site-group h3{margin:0 0 10px;font-size:15px;opacity:.75}
+.site-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+a.site-card{display:flex;gap:14px;align-items:center;text-decoration:none;color:inherit;padding:16px;margin:0;border-radius:16px;transition:transform .15s,box-shadow .15s}
+a.site-card:hover{transform:translateY(-2px)}
+.site-card .si{font-size:28px;line-height:1;flex:none}
+.site-card b{display:block;font-size:16px}
+.site-card small{display:block;opacity:.7;margin-top:3px}
+.site-card .go{margin-left:auto;opacity:.6;flex:none}
+.site-lock{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid currentColor;opacity:.7;margin-left:6px;vertical-align:middle}`;
+  document.head.appendChild(st);
+})();
+async function loadSiteAccess() {
+  siteAccess = { follow: false, sites: [] };
+  if (isAdmin) { siteAccess = { follow: true, sites: SITES.filter(s => s.gate === "access").map(s => s.id) }; return; }
+  const em = String(currentUser?.email || "").toLowerCase();
+  if (!em) return;
+  const [f, s] = await Promise.all([
+    getDoc(doc(db, "followMembers", em)).catch(() => null),
+    getDoc(doc(db, "siteAccess", em)).catch(() => null)
+  ]);
+  siteAccess.follow = !!f?.exists();
+  const arr = s?.exists() ? s.data().sites : null;
+  siteAccess.sites = Array.isArray(arr) ? arr.filter(x => typeof x === "string") : [];
+}
+const canSeeSite = s => s.gate === "public" || isAdmin || (s.gate === "follow" ? siteAccess.follow : siteAccess.sites.includes(s.id));
+function renderSites() {
+  const box = $("siteGrid"); if (!box) return;
+  const visible = SITES.filter(canSeeSite), groups = [...new Set(visible.map(s => s.group))];
+  box.innerHTML = groups.map(g => `<div class="site-group"><h3>${esc(g)}</h3><div class="site-list">${
+    visible.filter(s => s.group === g).map(s => `<a class="panel site-card" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><span class="si">${s.icon}</span><span><b>${esc(s.name)}${s.gate !== "public" ? '<span class="site-lock">專屬</span>' : ""}</b><small>${esc(s.desc)}</small></span><span class="go">↗</span></a>`).join("")
+  }</div></div>`).join("") || '<div class="empty-state">目前沒有可前往的網站。</div>';
+}
+// 管理員後台：專屬網站入口名單（siteAccess）
+const SA_LABEL = { recog: "🏅 表揚登記", intro: "🎤 說明會後台" };
+async function renderSiteAccessAdmin() {
+  const box = $("siteAccessList"); if (!box) return;
+  box.innerHTML = '<div class="empty-state">載入中…</div>';
+  try {
+    const snap = await getDocs(collection(db, "siteAccess"));
+    const rows = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((x, y) => String(x.email || x.id).localeCompare(String(y.email || y.id)));
+    box.innerHTML = rows.length ? rows.map(r => `<div class="lesson-row" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.2)"><div><b>${esc(r.email || r.id)}</b><br><small>${(r.sites || []).map(s => esc(SA_LABEL[s] || s)).join("、") || "（未勾選）"}</small></div><div style="display:flex;gap:6px"><button type="button" class="btn btn-ghost btn-small" data-sa-edit="${esc(r.id)}">編輯</button><button type="button" class="btn btn-ghost btn-small" data-sa-del="${esc(r.id)}">移除</button></div></div>`).join("") : '<div class="empty-state">名單是空的。</div>';
+    box.querySelectorAll("[data-sa-edit]").forEach(b => b.onclick = () => {
+      const r = rows.find(x => x.id === b.dataset.saEdit); if (!r) return;
+      $("saEmail").value = r.email || r.id; $("saRecog").checked = (r.sites || []).includes("recog"); $("saIntro").checked = (r.sites || []).includes("intro");
+      $("saEmail").scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    box.querySelectorAll("[data-sa-del]").forEach(b => b.onclick = async () => {
+      if (!confirm("移除這個 Email 的專屬入口？")) return;
+      await run(async () => { await deleteDoc(doc(db, "siteAccess", b.dataset.saDel)); await renderSiteAccessAdmin(); }, "已移除");
+    });
+  } catch (e) { console.error(e); box.innerHTML = "<div class='empty-state'>讀取失敗：" + esc(e.code || e.message) + "（請確認 Firestore Rules 已發布）</div>"; }
+}
+$("siteAccessForm")?.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const email = $("saEmail").value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast("請輸入正確的 Email"); return; }
+  const sites = []; if ($("saRecog").checked) sites.push("recog"); if ($("saIntro").checked) sites.push("intro");
+  if (!sites.length) { toast("請至少勾選一個網站"); return; }
+  await run(async () => {
+    await setDoc(doc(db, "siteAccess", email), { email, sites, addedAt: Date.now() });
+    $("siteAccessForm").reset(); await renderSiteAccessAdmin();
+  }, "已儲存");
+});
+$("saReload")?.addEventListener("click", () => renderSiteAccessAdmin());
+
 $("reloadAdminContent").onclick = () => run(() => reload(false), "已重新整理");
 document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-admin-tab]").forEach(x => x.classList.toggle("active", x === b));
@@ -1020,6 +1105,7 @@ document.querySelectorAll("[data-admin-tab]").forEach(b => b.onclick = () => {
   $("admin-" + b.dataset.adminTab).classList.remove("hidden");
   if (b.dataset.adminTab === "game") game.renderAdmin();
   if (b.dataset.adminTab === "sessions") sess.renderAdmin();
+  if (b.dataset.adminTab === "siteaccess") renderSiteAccessAdmin();
 });
 // 封面圖片：在瀏覽器內縮小成最長邊 420px 的 JPEG，直接存進 Firestore（免費、不需要 Firebase Storage）
 function fileToCover(file) {

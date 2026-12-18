@@ -44,6 +44,8 @@
       <button class="nav-item" data-view="nutrition"><span>✧</span> <i class="lf">視頻課程</i><i class="ls">視頻</i></button>
       <button class="nav-item" data-view="reading"><span>◫</span><i class="lf">閱讀</i><i class="ls">閱讀</i></button>
       <button class="nav-item" data-view="game"><span>♛</span><i class="lf">辦公室遊戲</i><i class="ls">遊戲</i></button>
+      <div class="side-label">網站</div>
+      <button class="nav-item" data-view="sites"><span>⌁</span><i class="lf">網站入口</i><i class="ls">入口</i></button>
       <div class="side-label">個人</div>
       <button class="nav-item" data-view="notes"><span>▤</span><i class="lf">我的筆記</i><i class="ls">筆記</i></button>
       <div id="adminNavWrap" class="hidden"><div class="side-label">管理</div><button class="nav-item" data-view="admin"><span>⚙</span><i class="lf">管理員後台</i><i class="ls">後台</i></button></div>
@@ -86,9 +88,11 @@
         </div>
       </section>
 
+      <section id="view-sites" class="view hidden"><div class="section-intro"><p class="eyebrow">ALL SITES</p><h1>網站入口</h1><p class="muted">從這裡前往活動報名、跟進、健身打卡等所有網站。點選後會在新分頁開啟，學習平台會保留在原本的分頁。</p></div><div id="siteGrid"></div></section>
+
       <section id="view-notes" class="view hidden"><div class="section-intro"><p class="eyebrow">MY KNOWLEDGE</p><h1>我的筆記</h1><p class="muted">集中回顧每一段學習留下的重點。</p></div><div id="allNotes" class="notes-grid"></div></section>
       <section id="view-admin" class="view hidden"><div class="section-intro"><p class="eyebrow">CONTROL CENTER</p><h1>管理員後台</h1><p class="muted">管理分類、課程內容與排序、審核會員、發布公告、設定每日學習任務、管理遊戲獎勵與查看學員上線紀錄。</p></div>
-        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button><button class="tab" data-admin-tab="sessions">上線紀錄</button></div>
+        <div class="admin-tabs"><button class="tab active" data-admin-tab="content">課程管理</button><button class="tab" data-admin-tab="members">分類申請</button><button class="tab" data-admin-tab="books">書本管理</button><button class="tab" data-admin-tab="announcements">公告管理</button><button class="tab" data-admin-tab="game">遊戲管理</button><button class="tab" data-admin-tab="branding">品牌 Logo</button><button class="tab" data-admin-tab="sessions">上線紀錄</button><button class="tab" data-admin-tab="siteaccess">網站權限</button></div>
         <div id="admin-content" class="admin-pane">
           <div class="admin-columns"><div class="panel"><h3>新增分類</h3><form id="categoryForm" class="form-stack"><label>所屬專區<select id="categoryType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">營養課程</option></select></label><label>分類名稱<input id="categoryName" required placeholder="例如：新人必修"></label><label>簡介<input id="categoryDesc" placeholder="簡短描述"></label><label class="check-row"><input id="categoryApproval" type="checkbox"> 此分類需要管理員審核</label><button class="btn btn-primary">新增分類</button></form></div>
           <div class="panel"><h3>新增學習內容</h3><form id="lessonForm" class="form-stack"><label>所屬專區<select id="lessonType"><option value="mp3">MP3 聆聽學習</option><option value="nutrition">視頻課程</option></select></label><label>選擇分類<select id="lessonCategory" required></select></label><label>內容標題<input id="lessonTitle" required placeholder="輸入課程名稱"></label><label>內容說明<textarea id="lessonDesc" rows="2" placeholder="學習重點或簡介"></textarea></label><label id="mediaLabel"><span id="mediaLabelText">MP3 來源</span><input id="lessonMedia" required placeholder="貼上 Dropbox 分享連結或 audio/檔名.mp3"></label><p class="form-hint" id="mediaHint">請在 Dropbox 對 MP3 按「分享 → 建立連結」（權限選「任何擁有連結的人」），再把整段連結貼上即可（系統會自動轉成可直接播放的網址）。</p><label id="lessonOrientWrap" class="hidden">影片方向（僅視頻課程）<select id="lessonOrient"><option value="auto" selected>自動偵測（建議）</option><option value="h">橫式 16:9</option><option value="v">直式 9:16</option></select></label><label class="check-row"><input id="lessonDaily" type="checkbox"> 📋 設為每日任務單元（任務官會指派給學員）</label><button class="btn btn-primary">新增學習內容</button></form></div></div>
@@ -132,6 +136,18 @@
             </div>
             <p class="form-hint"><b>分享縮圖說明：</b>LINE／Facebook 等的連結預覽，是由對方伺服器直接讀取網站原始碼，看不到後台上傳的圖片。若要讓連結預覽出現 Logo，請下載 og-image.png 放進網站根目錄（與 index.html 同一層），並把 index.html 裡的 og:image 改成完整網址。</p>
           </div></div></div>
+
+        <div id="admin-siteaccess" class="admin-pane hidden"><div class="admin-columns">
+          <div class="panel"><h3>專屬網站入口名單</h3>
+            <form id="siteAccessForm" class="form-stack">
+              <label>學員／管理者 Gmail<input id="saEmail" type="email" required placeholder="name@gmail.com"></label>
+              <label class="check-row"><input id="saRecog" type="checkbox"> 🏅 表揚登記網站</label>
+              <label class="check-row"><input id="saIntro" type="checkbox"> 🎤 說明會管理後台</label>
+              <button class="btn btn-primary">儲存名單</button>
+              <p class="form-hint">輸入的 Email 只會在「網站入口」頁看到被勾選的專屬按鈕。同一個 Email 再儲存一次會覆蓋原本的勾選。管理員本人固定看得到全部。<br>「跟進網站」的入口沿用遊戲管理裡的「跟進學員名單」，不需要在這裡重複輸入。</p>
+            </form></div>
+          <div class="panel"><div class="panel-heading"><h3>目前名單</h3><button type="button" id="saReload" class="text-btn">重新整理</button></div><div id="siteAccessList"><div class="empty-state">載入中…</div></div></div>
+        </div></div>
 
         <div id="admin-sessions" class="admin-pane hidden"><div id="sessionsBody"><div class="empty-state">載入中…</div></div></div>
       </section>

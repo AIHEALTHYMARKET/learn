@@ -340,6 +340,22 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ───────── 網站入口權限（管理員手動輸入 Email；文件 ID＝小寫 Email） ─────────
+    // 決定學習平台「網站入口」頁會顯示哪些專屬按鈕（表揚登記 recog、說明會後台 intro）。
+    //   sites : 該 Email 可看到的入口 ID 清單，例如 ["recog", "intro"]
+    // 學員只能讀「自己 Email」那一份；只有管理員能新增／修改／刪除，也能列出整份名單。
+    match /siteAccess/{emailId} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.token.email != null && emailId == request.auth.token.email.lower());
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["email", "sites", "addedAt"])
+        && request.resource.data.email is string
+        && request.resource.data.sites is list
+        && request.resource.data.sites.size() <= 10
+        && request.resource.data.addedAt is number;
+      allow delete: if isAdmin();
+    }
+
     // ───────── 網站設定（品牌 Logo） ─────────
     // Logo 要顯示在登入頁，所以未登入也要能讀；只有管理員能寫，且只能是兩張不太大的圖片字串。
     match /settings/{settingId} {
