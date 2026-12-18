@@ -2,7 +2,7 @@
    策略：同網域檔案「網路優先、失敗才用快取」，所以更新程式碼後不會卡在舊版。
    Firebase、YouTube、Dropbox 等外部請求、音檔與 Range 請求一律不碰。 */
 const V = "unfinished-v1";
-const CORE = ["./", "index.html", "styles.css", "desktop.css", "game.css", "theme.js", "app.js", "manifest.webmanifest", "icon-192.png"];
+const CORE = ["./", "index.html", "styles.css", "desktop.css", "game.css", "theme.js", "app.js", "manifest.webmanifest", "icon-192.PNG"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(V).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
