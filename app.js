@@ -169,7 +169,23 @@ const run = async (fn, okMsg) => {
 // 提供給 game.js：資料來源（每次呼叫都取最新）、直接開啟某個學習單元、筆記字數規則
 game.init({ db, toast, esc, run, NOTE_MIN, noteLen, goLesson, data: () => ({ lessons, progressMap, notes, categories }) });
 // 上線紀錄（sessions.js）
-sess.init({ db, esc });
+sess.init({
+  db, esc,
+  // 目前所在位置：分頁、分類、正在開啟的課程（用來累計停留時間）
+  getPlace: () => ({
+    view: currentView,
+    cat: activeLesson ? activeLesson.categoryId : ((currentView === "mp3" || currentView === "nutrition") && currentCategory ? currentCategory.id : ""),
+    lesson: activeLesson?.id || ""
+  }),
+  // 後台把 v:／c:／l: 代碼轉成看得懂的名稱
+  labelOf: key => {
+    const i = key.indexOf(":"), k = key.slice(0, i), id = key.slice(i + 1);
+    if (k === "v") return VIEW_TITLES[id] || id;
+    if (k === "c") return categories.find(c => c.id === id)?.name || "（已刪除的分類）";
+    if (k === "l") { const l = lessons.find(x => x.id === id); return l ? `${l.title}（${catName(l.categoryId)}）` : "（已刪除的課程）"; }
+    return "其他";
+  }
+});
 
 /* ───────────── 登入 ───────────── */
 const ua = navigator.userAgent || "";
