@@ -713,7 +713,7 @@ export function createTown(o) {
       arms.forEach(a => a.rd.forEach((e, i) => { if (i % 5) return; mnx = Math.min(mnx, e.x - 160); mxx = Math.max(mxx, e.x + 160); mny = Math.min(mny, e.y - 160); mxy = Math.max(mxy, e.y + 160); }));
       WX0 = Math.min(0, Math.floor((mnx - 100) / CS) * CS); WY0 = Math.min(0, Math.floor((mny - 100) / CS) * CS);
       WX1 = Math.max(TW, Math.ceil((mxx + 100) / CS) * CS); WY1 = Math.max(1000, Math.ceil((mxy + 100) / CS) * CS); }
-    placeMountain(PLAZA.x, WY0 - MT.R - 60);
+    placeMountain(PLAZA.x + 600, WY0 - MT.R - 60);
     WX0 = Math.min(WX0, Math.floor((MT.x - MT.R - 100) / CS) * CS); WX1 = Math.max(WX1, Math.ceil((MT.x + MT.R + 100) / CS) * CS); WY0 = Math.floor((MT.z - MT.R - 60) / CS) * CS;
     GWc = Math.ceil((WX1 - WX0) / CS); GHc = Math.ceil((WY1 - WY0) / CS); grid = new Uint8Array(GWc * GHc);
     const proxy = (ob, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), proxyMat); m.position.set(x, y, z); m.visible = false; m.userData.ob = ob; worldG.add(m); lotPick.push(m); };
