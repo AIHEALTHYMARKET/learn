@@ -19,6 +19,7 @@
      （各場館位置完全不變；投籃機仍在「南路」第一戶與第二戶之間的路邊。）
    ・場館室內模式：走進公共會議室、電影院、水果遊戲庭、匹克球場時，整個畫面切成該場館的室內。
    ・靠近的住戶才會建立 3D 模型，走遠會釋放，住戶多也不卡。 */
+import { groundMesh, tufts, MT, placeMountain, trailStart, onMountain, mountainElev, mountainBlocked, buildMountain, groundHit, liftCam } from "./scenery.js";
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { shade, vivid } from "./cat.js";
 import { Bld, MAT, MATG, driveCar, buildCat, MODEL, GY, buildMap, plantMesh, stageOf, PLANTS, PLANT_BY, CAR_BY } from "./world.js";
@@ -63,7 +64,7 @@ const pierElev = (x, z) => {
   if (Math.abs(z - PIER.z) > hw + 3) return 0;
   return PIER.h * clamp((SHORE + 10 - x) / 14, 0, 1);            // 岸邊緩坡走上棧橋
 };
-const elev = (x, z) => pierElev(x, z) + cinemaElev(x, z);
+const elev = (x, z) => pierElev(x, z) + cinemaElev(x, z) + mountainElev(x, z);
 const pierCell = (x, z) => x > SHORE - PIER.len - 6 && x < SHORE + 2 && Math.abs(z - PIER.z) < (x < SHORE - PIER.len + PIER.endlen ? PIER.endhw : PIER.hw);
 
 // 各車的最高速度（v）與轉向靈敏度（t）
@@ -459,7 +460,7 @@ export function createTown(o) {
 
   /* 碰撞與尋路（格子原點在 WX0／WY0，北邊、西邊也能擴張） */
   const blocked = (x, y) => x < WX0 + 6 || x > WX1 - 6 || y < WY0 + 6 || y > WY1 - 6 || grid[Math.floor((y - WY0) / CS) * GWc + Math.floor((x - WX0) / CS)] === 1;
-  const carBlocked = (x, y, fly) => x < WX0 + 14 || x > WX1 - 14 || y < WY0 + 14 || y > WY1 - 14 || (!fly && (blocked(x, y) || blocked(x + 9, y) || blocked(x - 9, y) || blocked(x, y + 9) || blocked(x, y - 9)));
+  const carBlocked = (x, y, fly) => x < WX0 + 14 || x > WX1 - 14 || y < WY0 + 14 || y > WY1 - 14 || (!fly && (onMountain(x, y) || blocked(x, y) || blocked(x + 9, y) || blocked(x - 9, y) || blocked(x, y + 9) || blocked(x, y - 9)));
   const markAA = r => { const i0 = Math.max(0, Math.floor((r[0] - R_BODY - WX0) / CS)), i1 = Math.min(GWc - 1, Math.floor((r[2] + R_BODY - WX0) / CS)), j0 = Math.max(0, Math.floor((r[1] - R_BODY - WY0) / CS)), j1 = Math.min(GHc - 1, Math.floor((r[3] + R_BODY - WY0) / CS)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) grid[j * GWc + i] = 1; };
   function markRect(l, r) {
     const cc = toW(l, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), hx = (r[2] - r[0]) / 2 * K + R_BODY, hz = (r[3] - r[1]) / 2 * K + R_BODY, rad = Math.hypot(hx, hz);
@@ -518,7 +519,7 @@ export function createTown(o) {
     const an = [];
     // 地面：草坪、花園草皮、前庭小徑
     const fl = new Bld([0, -1e5, 0]), rect = (x0, z0, x1, z1, col, y) => fl.quad(col, [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]);
-    rect(4, Y0, 636, Y1, l.mine ? "#a8dc7a" : "#78c45f", 0.3);
+    rect(4, Y0, 636, Y1, l.mine ? "#a8dc7a" : "#5f8a45", 0.3);
     rect(10, 350 + GY, 630, 548 + GY, "#5ca24b", 0.6);
     rect(308, M.hy + M.hh, 332, Y1, "#cbbd9a", 0.9);
     inner.add(fl.mesh(MAT, false));
@@ -712,6 +713,8 @@ export function createTown(o) {
       arms.forEach(a => a.rd.forEach((e, i) => { if (i % 5) return; mnx = Math.min(mnx, e.x - 160); mxx = Math.max(mxx, e.x + 160); mny = Math.min(mny, e.y - 160); mxy = Math.max(mxy, e.y + 160); }));
       WX0 = Math.min(0, Math.floor((mnx - 100) / CS) * CS); WY0 = Math.min(0, Math.floor((mny - 100) / CS) * CS);
       WX1 = Math.max(TW, Math.ceil((mxx + 100) / CS) * CS); WY1 = Math.max(1000, Math.ceil((mxy + 100) / CS) * CS); }
+    placeMountain(PLAZA.x, WY0 - MT.R - 60);
+    WX0 = Math.min(WX0, Math.floor((MT.x - MT.R - 100) / CS) * CS); WX1 = Math.max(WX1, Math.ceil((MT.x + MT.R + 100) / CS) * CS); WY0 = Math.floor((MT.z - MT.R - 60) / CS) * CS;
     GWc = Math.ceil((WX1 - WX0) / CS); GHc = Math.ceil((WY1 - WY0) / CS); grid = new Uint8Array(GWc * GHc);
     const proxy = (ob, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), proxyMat); m.position.set(x, y, z); m.visible = false; m.userData.ob = ob; worldG.add(m); lotPick.push(m); };
     const addMarker = (ob, top, mat = markMat) => { const m = new THREE.Mesh(markGeo, mat); m.userData.keep = true; m.visible = false; worldG.add(m); markers.push({ ob, m, top }); };
@@ -719,9 +722,9 @@ export function createTown(o) {
 
     /* 地面（大草地） */
     const gwid = WX1 - WX0 + 1600, ghei = WY1 - WY0 + 1600;
-    const tc = document.createElement("canvas"); tc.width = tc.height = 64; const tx = tc.getContext("2d"); tx.fillStyle = "#6dbb5a"; tx.fillRect(0, 0, 64, 64); tx.fillStyle = "#66b354"; tx.fillRect(0, 0, 32, 32); tx.fillRect(32, 32, 32, 32);
-    const tex = new THREE.CanvasTexture(tc); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.repeat.set(gwid / 64, ghei / 64);
-    const gm = new THREE.Mesh(new THREE.PlaneGeometry(gwid, ghei), new THREE.MeshLambertMaterial({ map: tex })); gm.rotation.x = -Math.PI / 2; gm.position.set((WX0 + WX1) / 2, 0, (WY0 + WY1) / 2); gm.receiveShadow = true; worldG.add(gm);
+    worldG.add(groundMesh(gwid, ghei, (WX0 + WX1) / 2, (WY0 + WY1) / 2));
+    worldG.add(buildMountain());
+    houseLabels.push({ el: mkLabel("⛰ 登山口", "obj"), x: MT.x, y: 62, z: trailStart().y }, { el: mkLabel("🚩 山頂觀景台", "obj"), x: MT.x, y: MT.H + 56, z: MT.z });
 
     /* 道路：每條街的人行道、柏油路面、中線；廣場圓環；各街盡頭與途中的迴轉道 */
     const rb = new Bld([0, -1e5, 0]);
@@ -810,6 +813,7 @@ export function createTown(o) {
       const cx = WX0 + i * CS + CS / 2, cz = WY0 + j * CS + CS / 2;
       if (cx < SHORE - 6 && !pierCell(cx, cz)) grid[j * GWc + i] = 1;
     }
+    for (let j = 0; j < GHc; j++) for (let i = 0; i < GWc; i++) if (mountainBlocked(WX0 + i * CS + CS / 2, WY0 + j * CS + CS / 2)) grid[j * GWc + i] = 1;
     // 釣魚點：沙灘岸邊、棧橋兩側、棧橋盡頭
     [90, -90, 170, -170, 250, -250].forEach(dz => fishSpots.push({ fishspot: 1, name: "海灘釣魚點", sx: SHORE + 6, sy: BEACH_Z + dz, wx: SHORE - 50, wy: BEACH_Z + dz }));
     for (let x = SHORE - 60; x > SHORE - PIER.len + 60; x -= 70) [-1, 1].forEach(s => fishSpots.push({ fishspot: 1, name: "棧橋釣魚點", sx: x, sy: BEACH_Z + s * (PIER.hw - 5), wx: x, wy: BEACH_Z + s * (PIER.hw + 46) }));
@@ -826,6 +830,14 @@ export function createTown(o) {
       reg.markers.forEach(a => addMarker(...a));
       reg.labels.forEach(([t, x, y, z]) => houseLabels.push({ el: mkLabel(t, "obj"), x, y, z }));
     });
+
+    const busy = new Set(), mark = (x, z, r) => { for (let i = Math.floor((x - r) / 16); i <= Math.floor((x + r) / 16); i++) for (let j = Math.floor((z - r) / 16); j <= Math.floor((z + r) / 16); j++) busy.add(i + "," + j); };
+    arms.forEach(a => { a.rd.forEach(p => mark(p.x, p.y, EDGE + 4)); a.rbS.forEach(s => { const P = a.at(s); mark(P.x, P.y, 80); }); });
+    trails.forEach(t => t.slice(1).forEach((b, i) => { const a = t[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 12); for (let k = 0; k <= n; k++) mark(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, TW_ / 2 + 4); }));
+    const venues = [[COURT.cx, COURT.cz, 100, 70], [CIN.cx, CIN.cz, CIN.w / 2 + 20, CIN.d / 2 + 40], [HALL.cx, HALL.cz, HALL.d, HALL.d], [SNK.cx, SNK.cz, SNK.w / 2 + 40, SNK.d / 2 + 40]];
+    worldG.add(tufts(SAND_E + 30, MT.z, WX1, WY1, (x, z) => !busy.has(Math.floor(x / 16) + "," + Math.floor(z / 16)) && !onMountain(x, z) && Math.hypot(x - PLAZA.x, z - PLAZA.y) > RING_OUT + 20
+      && !venues.some(v => Math.abs(x - v[0]) < v[2] && Math.abs(z - v[1]) < v[3])
+      && !layout.lots.some(L => L && Math.hypot(x - L.cx, z - L.cz) < LOT_HALF * 1.3)));
 
     /* 住戶的庭院位置（沿著四條街，兩側交錯），以及停在路邊的車 */
     H.forEach((h, i) => {
@@ -1138,7 +1150,7 @@ export function createTown(o) {
     const r = c.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, cam);
     if (drv) { if (!drv.exit && ray.ray.intersectPlane(gPlane, hitV)) { drv.target = { x: hitV.x, y: hitV.z }; report(); } return; }
     for (const h of ray.intersectObjects(picks(), true)) { const b = h.object.userData.ob; if (b && info(b)) { activate(b); return; } }
-    if (ray.ray.intersectPlane(gPlane, hitV)) {
+    if ((inHome ? ray.ray.intersectPlane(gPlane, hitV) : groundHit(ray.ray, hitV))) {
       if (inHome) { hitV.x = clamp(hitV.x, home.cx - home.w / 2 + 10, home.cx + home.w / 2 - 10); hitV.z = clamp(hitV.z, home.cz - home.d / 2 + 10, home.cz + home.d / 2 - 10); }
       walkTo(hitV.x, hitV.z);
     }
@@ -1219,6 +1231,7 @@ export function createTown(o) {
     if (Math.abs(pos.x - HALL.cx) < HALL.w / 2 + 2 && Math.abs(pos.y - HALL.cz - 1) < HALL.d / 2 + 3) return "水果遊戲庭";
     if (Math.abs(pos.x - COURT.cx) < 80 && Math.abs(pos.y - COURT.cz) < 50) return "匹克球場";
     if (Math.hypot(pos.x - PLAZA.x, pos.y - PLAZA.y) < RING_OUT + 14) return inPav ? "公共會議室" : "中央廣場";
+    if (onMountain(pos.x, pos.y)) return mountainElev(pos.x, pos.y) > MT.H - 5 ? "山頂觀景台 🚩" : "登山步道";
     if (pos.x < SAND_E + 20) return "深海海灘";
     for (const l of lots) { const dx = pos.x - l.ax, dz = pos.y - l.az, lx = dx * l.cs - dz * l.sn, lz = dx * l.sn + dz * l.cs; if (Math.abs(lx) <= LOT_HALF && lz >= -5 && lz <= ZMAX) return l.mine ? "我的家" : (l.h.name || "住戶") + "的家"; }
     return "社區街道";
@@ -1332,9 +1345,9 @@ export function createTown(o) {
       hadFocus = !!fc; fbl += ((fc ? 1 : 0) - fbl) * 0.12; if (!fc && fbl < 0.01) fbl = 0;
       const cx0 = lastFc ? pos.x + (lastFc.x - pos.x) * fbl : pos.x, cz0 = lastFc ? pos.y + (lastFc.z - pos.y) * fbl : pos.y;
       const D = ((drv ? 270 : 210) + 100 * fbl) / Z, cp = Math.cos(pit), sp = Math.sin(pit);
-      cam.position.set(cx0 + Math.sin(ang) * cp * D, 10 + ev + sp * D, cz0 + Math.cos(ang) * cp * D); cam.lookAt(cx0 - Math.sin(ang) * 14, 6 + ev, cz0 - Math.cos(ang) * 14); cam.updateMatrixWorld();
+      cam.position.set(cx0 + Math.sin(ang) * cp * D, 10 + ev + sp * D, cz0 + Math.cos(ang) * cp * D); liftCam(cam, cx0, ev + 12, cz0); cam.lookAt(cx0 - Math.sin(ang) * 14, 6 + ev, cz0 - Math.cos(ang) * 14); cam.updateMatrixWorld();
     }
-    const sx0 = inVenue ? curV.cx : pos.x, sz0 = inVenue ? curV.cz : pos.y; sun.position.set(sx0 + 120, 240, sz0 + 90); sun.target.position.set(sx0, 0, sz0); sun.target.updateMatrixWorld();
+    const sx0 = inVenue ? curV.cx : pos.x, sz0 = inVenue ? curV.cz : pos.y; sun.position.set(sx0 + 120, 240 + mountainElev(sx0, sz0), sz0 + 90); sun.target.position.set(sx0, mountainElev(sx0, sz0), sz0); sun.target.updateMatrixWorld();
     // 箭頭與名牌
     const bn = Math.sin(t / 250) * 1.6;
     for (const { ob, m, top } of (inHome ? [] : markers)) {
@@ -1499,6 +1512,7 @@ export function createTown(o) {
     goto(name) {
       if (court && court.playing()) { o.note("比賽中，請先按「離開」"); return; }
       if (inHome) { exitHome(() => api.goto(name)); return; }
+      if (name === "mountain") { if (drv) { o.note("請先下車再登山"); return; } const s = trailStart(); walkTo(s.x, s.y); path = []; pos.x = s.x; pos.y = s.y + 20; report(); return; }
       if (drv) { if (!drv.exit) { drv.target = carSpotFor(name); report(); } return; }
       if (name === "meeting") walkTo(PLAZA.x, PLAZA.y + 70);
       else if (name === "lake") walkTo(fishSpots[0].sx, fishSpots[0].sy);

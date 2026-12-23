@@ -5,6 +5,7 @@
    ・開車：靠近停車位上的車，按「上車開走」就能開著車在戶外跑；按「下車」把車停在原地。
    ・操作：點地面走路／開車；單指拖曳＝旋轉與俯仰；雙指或滾輪＝縮放。
    ・【已移除霧氣】FOG 的距離固定在非常遠，遠方永遠看得清楚。 */
+import { grassCanvas } from "./scenery.js";
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { shade, vivid, BREEDS } from "./cat.js";
 import { createWeatherFx } from "./weather.js";
@@ -326,161 +327,31 @@ def("car_heli", 50, 30, (b, gl, g) => {
 const RIDE = { car_bike: { sx: -2, top: 10.6, k: 0.5 }, car_scooter: { sx: -3, top: 10, k: 0.46 }, car_heli: { sx: 5, top: 13, k: 0.4 } };
 for (const [id, s] of Object.entries(CAR_SPEC)) { const y0 = s.wr * 0.7 + (s.lift || 0); RIDE[id] = s.open ? { sx: 3, top: y0 + s.bh + 4, k: 0.55 } : { sx: s.cx + s.cl * 0.2, top: y0 + 3.2, k: s.jeep ? 0.36 : s.bh >= 9 ? 0.32 : 0.3 }; }
 
-/* ───────── 開車：自動繞路＋卡住脫困（家園與住宅區共用）─────────
-   blk(x, y)＝車子在這個位置會不會撞到東西。 */
-const RC = 9;   // 尋路格子大小
-// 回傳 0＝空曠、1＝貼著障礙物、2＝撞到
-const carCell = (x, y, blk) => blk(x, y) ? 2 : blk(x + 6, y) || blk(x - 6, y) || blk(x, y + 6) || blk(x, y - 6) ? 1 : 0;
-const carClear = (ax, ay, bx, by, blk) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 4); for (let i = 1; i <= n; i++) if (carCell(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, blk)) return false; return true; };
-export function carRoute(sx, sy, tx, ty, blk) {
-  const memo = new Map(), key = (i, j) => (i + 50000) * 100000 + j + 50000;
-  const state = (i, j) => { const k = key(i, j); let v = memo.get(k); if (v === undefined) memo.set(k, v = carCell(i * RC, j * RC, blk)); return v; };
-  let si = Math.round(sx / RC), sj = Math.round(sy / RC);
-  // 起點卡在障礙物裡：先找最近的空位開出去
-  if (state(si, sj) === 2) {
-    let found = null, fd = Infinity;
-    for (let r = 1; r <= 14 && !found; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) {
-      const d = Math.hypot(di, dj);
-      if (Math.max(Math.abs(di), Math.abs(dj)) === r && d < fd && state(si + di, sj + dj) !== 2) { fd = d; found = [si + di, sj + dj]; }
-    }
-    if (found) [si, sj] = found;
-  }
-  const h = (i, j) => Math.hypot(i * RC - tx, j * RC - ty) / RC;
-  const heap = [], push = n => { let c = heap.push(n) - 1; while (c > 0) { const p = (c - 1) >> 1; if (heap[p].f <= n.f) break; heap[c] = heap[p]; c = p; } heap[c] = n; };
-  const pop = () => { const top = heap[0], n = heap.pop(); if (heap.length) { let c = 0; for (;;) { let m = c * 2 + 1; if (m >= heap.length) break; if (m + 1 < heap.length && heap[m + 1].f < heap[m].f) m++; if (heap[m].f >= n.f) break; heap[c] = heap[m]; c = m; } heap[c] = n; } return top; };
-  const start = { i: si, j: sj, g: 0, f: h(si, sj), p: null }, cost = new Map([[key(si, sj), 0]]);
-  let best = start, bh = h(si, sj);
-  push(start);
-  for (let count = 0; heap.length && count < 30000; count++) {
-    const n = pop();
-    if (n.g > cost.get(key(n.i, n.j))) continue;
-    const d = h(n.i, n.j);
-    if (d < bh) { bh = d; best = n; }
-    if (d < 0.75) break;
-    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
-      if (!di && !dj) continue;
-      const i = n.i + di, j = n.j + dj, s = state(i, j);
-      if (s === 2 || (di && dj && (state(i, n.j) === 2 || state(n.i, j) === 2))) continue;
-      const g = n.g + Math.hypot(di, dj) * (s ? 2.5 : 1), k = key(i, j);   // 盡量走路中間
-      if (g < (cost.get(k) ?? Infinity)) { cost.set(k, g); push({ i, j, g, f: g + h(i, j), p: n }); }
-    }
-  }
-  const pts = []; for (let n = best; n; n = n.p) pts.push({ x: n.i * RC, y: n.j * RC });
-  pts.reverse();
-  if (carCell(tx, ty, blk) !== 2 && bh < 1.5) pts.push({ x: tx, y: ty });
-  // 能直線通過的點合併起來
-  const out = [pts[0]]; let a = 0;
-  while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !carClear(pts[a].x, pts[a].y, pts[b].x, pts[b].y, blk)) b--; out.push(pts[b]); a = b; }
-  return out;
-}
-// 每一格更新車子的方向、速度與位置（D＝駕駛狀態，sp＝車速與轉向）
-export function driveCar(D, dt, sp, heli, blk) {
-  const maxV = sp.v, plan = () => { D.path = heli ? [D.target] : carRoute(D.x, D.y, D.target.x, D.target.y, blk); D.best = Infinity; D.stuck = 0; };
-  const stop = () => { D.target = D.routed = D.path = D.wp = null; };
-  if (D.target !== D.routed) { D.routed = D.target; D.tries = 0; D.back = 0; D.path = D.wp = null; if (D.target) plan(); }
-  // 倒車脫困
-  if (D.target && D.back > 0) {
-    D.back -= dt; D.v = 0; D.h += D.turn * dt;
-    const bx = D.x - Math.sin(D.h) * 45 * dt, by = D.y - Math.cos(D.h) * 45 * dt;
-    if (!blk(bx, by)) { D.x = bx; D.y = by; }
-    if (D.back <= 0) plan();
-    return;
-  }
-  let want = 0;
-  if (D.target) {
-    const P = D.path;
-    while (P.length > 1 && (Math.hypot(P[0].x - D.x, P[0].y - D.y) < 8 || carClear(D.x, D.y, P[1].x, P[1].y, blk))) { P.shift(); D.best = Infinity; }
-    const p = D.wp = P[0], last = P.length === 1, dx = p.x - D.x, dy = p.y - D.y, dist = Math.hypot(dx, dy);
-    if (last && dist < 6) stop();
-    else {
-      let da = Math.atan2(dx, dy) - D.h; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
-      const ad = Math.abs(da), rate = ad > 0.5 ? sp.t : sp.t * (0.35 + 0.65 * Math.min(1, D.v / maxV));
-      D.h += Math.sign(da) * Math.min(ad, rate * dt);
-      want = ad > 1.2 ? 0 : ad > 0.5 ? maxV * 0.22 : maxV;            // 大轉彎先原地轉向，才不會撞牆角
-      if (dist < 40) want = Math.min(want, Math.max(25, dist * (last ? 1.6 : 2.6)));
-      // 太久沒有靠近下一個點＝卡住了
-      if (!heli && ad <= 1.2) { if (dist < D.best - 2) { D.best = dist; D.stuck = 0; } else D.stuck += dt; }
-    }
-  }
-  if (heli) { const up = D.target || D.v > 8; D.lift += ((up ? 22 : 0) - D.lift) * Math.min(1, dt * 3); if (D.lift < 10) want = 0; }
-  D.v += Math.max(-320 * dt, Math.min(160 * dt, want - D.v));
-  if (D.v > 0.5) {
-    const nx = D.x + Math.sin(D.h) * D.v * dt, ny = D.y + Math.cos(D.h) * D.v * dt;
-    if (!blk(nx, ny) || (!heli && D.target && blk(D.x, D.y))) { D.x = nx; D.y = ny; }   // 已經卡在裡面時允許開出來
-    else if (!blk(nx, D.y)) { D.x = nx; D.v *= 0.7; }
-    else if (!blk(D.x, ny)) { D.y = ny; D.v *= 0.7; }
-    else { D.v = 0; D.stuck += 1; }
-  }
-  if (D.target && !heli && D.stuck > 0.9) {
-    if (++D.tries > 4) stop();                                          // 真的到不了就停車
-    else { D.back = 0.45; D.turn = D.tries % 2 ? 1.6 : -1.6; D.stuck = 0; }
-  }
-}
-
-/* ───────── Q 版 3D 貓咪（圓臉、立體嘴套、大眼睛、永遠微笑）───────── */
-const CS = new THREE.SphereGeometry(1, 96, 72), CS2 = new THREE.SphereGeometry(1, 36, 26);   // 高細緻球：花紋直接畫在毛皮上
-function paint(b, fn, x, y, z, sx, sy, sz, geo = CS) {
-  const P = geo.attributes.position, N = geo.attributes.normal;
-  for (let k = 0; k < P.count; k++) {
-    const u = P.getX(k), v = P.getY(k), w = P.getZ(k), cl = C(fn(u * sx, v * sy, w * sz));
-    b.v.push(x + u * sx, y + v * sy, z + w * sz);
-    const nx = N.getX(k) / sx, ny = N.getY(k) / sy, nz = N.getZ(k) / sz, l = Math.hypot(nx, ny, nz) || 1;
-    b.n.push(nx / l, ny / l, nz / l); b.c.push(cl.r, cl.g, cl.b);
-  }
-  const ix = geo.index; for (let k = 0; k < ix.count; k++) b.i.push(ix.getX(k) + b.o); b.o += P.count;
-}
-const hex2 = c => { if (c[0] === "#") { const n = parseInt(c.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; } return c.match(/\d+/g).map(Number); };
-const mixC = (a, b, k) => { const A = hex2(a), B = hex2(b); return "#" + A.map((v, i) => Math.round(v * (1 - k) + B[i] * k).toString(16).padStart(2, "0")).join(""); };
-// 點到折線的距離（畫虎斑紋用）
-const segD = (x, y, pts) => { let d = 99; for (let i = 1; i < pts.length; i++) { const [ax, ay] = pts[i - 1], [bx, by] = pts[i], dx = bx - ax, dy = by - ay, t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1); d = Math.min(d, Math.hypot(x - ax - dx * t, y - ay - dy * t)); } return d; };
-
+/* ───────── Q 版 3D 貓咪 ───────── */
 export function buildCat(L) {
-  const id = BREEDS[L.skin.breed] ? L.skin.breed : "tabby", Bk = BREEDS[id], pat = Bk.pat, bald = pat === "bald", calico = pat === "calico";
-  const fur = vivid(L.fur?.color || L.skin.color || "#f3dcb4");
-  const body = bald ? "#f6bfae" : calico ? mixC(fur, "#ffffff", 0.82) : fur;
-  const soft = mixC(body, "#ffffff", 0.78), pt = pat === "points" ? "#6f4e3e" : pat === "soft" ? "#a28b80" : null;
-  const sc = mixC(body, "#2a1a14", Bk.strong ? 0.55 : 0.36);      // 花紋深色
-  const paw = pt || (calico || bald ? body : soft), ORG = "#f59b3c", BLK = "#4a4450", LINE = pat === "points" ? "#f3ddd2" : "#6b3a3a";
+  const Bk = BREEDS[L.skin.breed] || BREEDS.tabby, bald = Bk.pat === "bald";
+  const fur = vivid(L.fur?.color || L.skin.color || "#f3dcb4"), body = bald ? "#ffbdb2" : fur, pt = Bk.pat === "points" ? "#7b5742" : Bk.pat === "soft" ? "#a8958a" : null, paw = pt || body;
   const o = L.outfit, c1 = vivid(o.color), c2 = vivid(o.color2), hc = L.hair ? vivid(L.hair.color) : null, st = L.hair?.style, acc = L.acc?.kind;
   const root = new THREE.Group(), rig = new THREE.Group(); root.add(rig); root.scale.setScalar(0.92);
   const part = (parent, x, y, z, fn) => { const gr = new THREE.Group(); gr.position.set(x, y, z); gr.add(mesh3(fn)); parent.add(gr); return gr; };
-  const hx = (Bk.rx || 11.8) * 0.91, hy = (Bk.ry || 10) * 0.9, hz = 8.6;
-  // 頭部表面在 (x, y) 的最前方深度，五官都貼著這個面放
-  const front = (x, y) => hz * Math.sqrt(Math.max(0.05, 1 - (x / hx) ** 2 - (y / hy) ** 2));
-
-  /* 身體＋衣服 */
+  const hx = (Bk.rx || 11) * 0.88, hy = (Bk.ry || 9.3) * 0.88, hz = 8.4;
   part(rig, 0, 0, 0, b => {
-    b.ell(c1, 6.6, 6.2, 5.6, 0, 11, 0); b.ell(body, 3.6, 2.6, 3.2, 0, 16, 2);
-    if (o.kind === "hoodie") { b.tor(c2, 4.4, 1.5, 0, 15.8, 0.5, Math.PI / 2); b.ell(c2, 3.8, 1.4, 0.8, 0, 7.8, 5.2); }
-    if (o.kind === "shirt") { b.box("#fff", 2.4, 2.4, 0.8, -2, 13, 4.6, 0, 0, 0.7); b.box("#fff", 2.4, 2.4, 0.8, 2, 13, 4.6, 0, 0, -0.7); for (const y of [8, 11]) b.ball("#fff", 0.5, 0, y, 5.7); }
+    b.ell(c1, 6.6, 6.2, 5.6, 0, 11, 0); b.ell(body, 3.4, 2.4, 3, 0, 16, 2);
+    if (o.kind === "hoodie") { b.tor(c2, 4.4, 1.5, 0, 15.8, 0.5, Math.PI / 2); b.ell(c2, 4.5, 1.8, 1, 0, 6.5, 5.1); }
+    if (o.kind === "shirt") { b.box("#fff", 2.4, 2.4, 0.8, -2, 15, 4.6, 0, 0, 0.7); b.box("#fff", 2.4, 2.4, 0.8, 2, 15, 4.6, 0, 0, -0.7); for (const y of [8, 11, 14]) b.ball("#fff", 0.5, 0, y, 5.7); }
     if (o.kind === "suit") { b.box("#fff", 4.4, 8, 0.8, 0, 8, 5.3); b.box(c2, 1.6, 6, 0.8, 0, 8, 5.7); b.box(shade(c1, 0.8), 1.8, 6, 1, -3.2, 9, 5.2, 0, 0, 0.2); b.box(shade(c1, 0.8), 1.8, 6, 1, 3.2, 9, 5.2, 0, 0, -0.2); }
     if (o.kind === "dress") { b.cone(c1, 8.4, 8, 0, 3.8, 0); b.tor(c2, 7.4, 0.7, 0, 5.2, 0, Math.PI / 2); b.tor(c2, 4, 0.7, 0, 15.5, 0, Math.PI / 2); }
-    if (o.kind === "hanbok") { b.cone(c1, 8.6, 8.4, 0, 3.6, 0); b.box(c2, 1.6, 7, 0, 7, 5.6, 0, 0); b.box("#fff", 8, 1, 0.8, 0, 11.6, 5.4); }
-    if (o.kind === "lab") { b.cone(c1, 7.6, 7, 0, 4, 0); b.box(c2, 2, 5, 0.8, -2.8, 10, 5.2, 0, 0, 0.5); b.box(c2, 2, 5, 0.8, 2.8, 10, 5.2, 0, 0, -0.5); }
-    if (o.kind === "robe") { b.box(c2, 3, 11, 1, -4.2, 5, 5); b.box(c2, 3, 11, 1, 4.2, 5, 5); b.cone(c1, 8, 6, 0, 4, 0); }
-    if (acc === "badge") b.ball("#ffd24a", 1.3, -3.4, 11.6, 5.6);
-    // 胸前蓬蓬毛（長毛貓）
-    if (Bk.ruff) for (const [x, y, r] of [[-4.6, 13.2, 2.4], [-2.4, 12.2, 2.6], [0, 11.6, 2.8], [2.4, 12.2, 2.6], [4.6, 13.2, 2.4]]) b.ell(soft, r, r * 1.15, 1.8, x, y, 5);
+    if (o.kind === "hanbok") { b.cone(c1, 8.6, 8.4, 0, 3.6, 0); b.box(c2, 1.6, 7, 0, 7, 5.6, 0, 0); b.box("#fff", 8, 1, 0.8, 0, 14.6, 5); }
+    if (o.kind === "lab") { b.cone(c1, 7.6, 7, 0, 4, 0); b.box(c2, 2, 5, 0.8, -2.8, 12, 5.2, 0, 0, 0.5); b.box(c2, 2, 5, 0.8, 2.8, 12, 5.2, 0, 0, -0.5); }
+    if (o.kind === "robe") { b.box(c2, 3, 11, 1, -4.2, 5, 5, 0, 0, 0); b.box(c2, 3, 11, 1, 4.2, 5, 5); b.cone(c1, 8, 6, 0, 4, 0); b.box("#fff", 4, 2, 0.9, 0, 15, 4.8); }
+    if (acc === "badge") b.ball("#ffd24a", 1.3, -3.4, 12.6, 5.4);
+    if (Bk.ruff) b.ell(shade(body, 1.12), 9, 3.4, 5, 0, 16, 1.5);
   });
-
-  /* 手腳：圓圓的肉掌＋趾縫 */
-  const toes = (b, x, y, z) => { for (const d of [-0.8, 0.8]) b.box(LINE, 0.22, 1.3, 0.3, x + d, y - 0.9, z); };
-  const mkLeg = x => part(rig, x, 6.5, 0, b => { b.cyl(o.kind === "dress" ? body : pt || body, 2.7, 5.5, 0, -5.5, 0); b.ell(paw, 3, 2.2, 3.5, 0, -5, 0.9); toes(b, 0, -5, 4.2); });
-  const legL = mkLeg(-3.3), legR = mkLeg(3.3);
-  const mkArm = x => part(rig, x, 15, 0, b => { const s = Math.sign(x); b.ell(c1, 2.3, 4, 2.3, s * 0.5, -3, 0); b.ell(paw, 2.3, 2.1, 2.4, s * 0.7, -6.6, 0.5); toes(b, s * 0.7, -6.6, 2.75); });
+  const mkLeg = x => part(rig, x, 6.5, 0, b => { b.cyl(o.kind === "dress" ? body : paw, 2.3, 5.5, 0, -5.5, 0); b.ell(paw, 2.8, 2.2, 3.2, 0, -5, 0.7); });
+  const legL = mkLeg(-3.2), legR = mkLeg(3.2);
+  const mkArm = x => part(rig, x, 15, 0, b => { b.ell(c1, 2.2, 4, 2.2, x < 0 ? -0.5 : 0.5, -3, 0); b.ell(paw, 2, 2, 2, x < 0 ? -0.6 : 0.6, -6.6, 0.3); });
   const armL = mkArm(-6.6), armR = mkArm(6.6);
-
-  /* 尾巴：彎彎翹起，長毛貓蓬蓬的 */
-  const thick = Bk.fluffy ? 3.1 : bald || Bk.slim ? 1.3 : 2.1;
-  const tail = part(rig, 0, 7, -5, b => {
-    for (let i = 0; i <= 16; i++) {
-      const k = i / 16, y = 11 * k, z = -4.6 * Math.sin(k * 2.5), x = 2.2 * k * k;
-      const ring = (pat === "stripe" || pat === "spots" || calico) && i % 4 >= 2;
-      const col = calico ? (i > 11 ? BLK : ring ? body : ORG) : pt ? pt : i >= 15 && pat === "stripe" ? sc : ring ? sc : body;
-      b.ball(col, thick * (Bk.fluffy ? 0.75 + 0.45 * Math.sin(k * 2.6) : 1 - k * 0.2), x, y, z);
-    }
-  });
-
+  const tail = part(rig, 0, 7, -5, b => { [[0, 1.5, -2, 2.2], [0, 4, -3.6, 2.1], [0, 7, -3.4, 2], [0, 9.6, -1.8, 1.8]].forEach(([x, y, z, r], i) => b.ball(i === 3 && (pt || Bk.pat === "stripe") ? (pt || shade(body, 0.62)) : body, r, x, y, z)); });
   // 發光的翅膀（跟進任務獎勵）：背後兩片會拍動的羽翼
   let wingL = null, wingR = null;
   if (L.wings) {
@@ -490,117 +361,45 @@ export function buildCat(L) {
       const b = new Bld();
       b.ell("#fff3b0", 6.5, 10.5, 0.5, s * 9, 4, -0.4, 0, 0, -s * 0.5);
       for (let i = 0; i < 3; i++) b.ell("#ffffff", 2.3, 8 - i * 1.4, 0.7, s * (6 + i * 3.4), 3 - i * 2.4, 0, 0, 0, -s * (0.55 + i * 0.28));
-      gr.add(b.mesh(wm, false)); rig.add(gr); return gr;
+      const m = b.mesh(wm, false); gr.add(m); rig.add(gr); return gr;
     };
     wingL = mkW(-1); wingR = mkW(1);
   }
-
-  /* 毛皮花紋：依頭上的位置決定顏色（x 右、y 上、z 前） */
-  const skin = (x, y, z) => {
-    const f = z > 0, ax = Math.abs(x);
-    if (pat === "stripe" || pat === "spots") {
-      // d＝離花紋邊緣的距離（負值在花紋內），邊緣用漸層才不會鋸齒
-      let d = 9;
-      if (f) d = segD(x, y, [[-3.8, 4.2], [-2.7, 7], [0, 4.9], [2.7, 7], [3.8, 4.2]]) - 0.55;   // 額頭 M 字紋
-      if (y > 6) d = Math.min(d, ax - 0.55);
-      if (pat === "stripe") {
-        if (ax > 6.8) d = Math.min(d, Math.abs(y + 0.6 + (ax - 7) * 0.15) - 0.55, Math.abs(y + 3.4 - (ax - 7) * 0.2) - 0.55);
-        if (!f) d = Math.min(d, (0.6 - Math.sin(y * 1.1)) * 1.2);
-      } else for (const [px, py, r] of [[6.8, 4.8, 1.3], [8.9, 1, 1.2], [8.4, -3, 1.1], [4.8, 7.2, 0.9]]) d = Math.min(d, Math.hypot(ax - px, y - py) - r);
-      const k = clamp(0.5 - d / 0.8, 0, 1);
-      return k > 0 ? mixC(body, sc, k) : body;
-    }
-    if (calico) {
-      const a = Math.min(-2 - (x + Math.sin(y * 0.45) * 0.9), y + 2.5), k = Math.min(x - Math.sin(y * 0.5) * 0.9 - 3, y + 0.5);
-      if (a > -0.5) return mixC(body, ORG, clamp(a + 0.5, 0, 1));
-      if (k > -0.5) return mixC(body, BLK, clamp(k + 0.5, 0, 1));
-    }
-    if (pat === "points" && f) {
-      const d = Math.hypot(x / 7.4, (y + 2.4) / 6.2);
-      if (d < 1.15) return mixC(pt, body, clamp((d - 0.55) / 0.6, 0, 1));
-    }
-    if (pat === "soft") { const k = f ? clamp((6.5 - y) * 0.55 - ax + 0.5, 0, 1) : 0; return mixC(y > -6 ? pt : body, "#fffaf4", k); }
-    if (bald && f && ax < 3.4 && (Math.abs(y - 5.6 - 0.1 * (9 - x * x) * 0.3) < 0.22 || (ax < 2.6 && Math.abs(y - 7) < 0.22))) return "#d9948a";
-    return body;
-  };
-
-  const head = new THREE.Group(); head.position.set(0, 19.8, 0.5); rig.add(head);
+  const head = new THREE.Group(); head.position.set(0, 19.5, 0.5); rig.add(head);
   head.add(mesh3(b => {
-    paint(b, skin, 0, 0, 0, hx, hy, hz);
-    // 鼓鼓的臉頰
-    for (const s of [-1, 1]) paint(b, (x, y, z) => skin(x + s * 5.4, y - 3, z + 1.4), s * 5.4, -3, 1.4, hx * 0.47, 4.4, 5.5, CS2);
-    // 長毛貓的臉頰毛
-    if (Bk.fluffy) for (const s of [-1, 1]) for (const [dy, len, a] of [[-1.6, 4.2, 1.75], [-3.8, 5, 2.05], [-5.8, 3.8, 2.4]]) b.cone(pat === "soft" ? soft : body, 2, len, s * (hx - 1), dy - len / 2, 0.8, 0, 0, -s * a);
-
-    /* 耳朵：扁扁的三角耳、圓耳尖、粉紅耳內、耳毛 */
+    b.ell(body, hx, hy, hz, 0, 0, 0);
+    if (Bk.fluffy) for (const s of [-1, 1]) b.ell(body, 3.8, 3.3, 3.6, s * 9, -2, 1.5);
     for (const s of [-1, 1]) {
-      const ec = calico ? (s < 0 ? ORG : BLK) : pt || body, pink = bald ? "#f4929f" : "#ffabba";
-      if (Bk.fold) {   // 折耳：往前蓋下來的小耳朵
-        b.ell(ec, 3.9, 2.3, 2.9, s * 6.4, hy - 1.1, 1.8, 0.55, 0, -s * 0.55);
-        b.ell(mixC(ec, "#2a1a14", 0.22), 2.9, 0.5, 2, s * 6.6, hy - 1.9, 3.6, 0.55, 0, -s * 0.55);
-        continue;
-      }
-      const eh = Bk.bigEar ? 11.6 : Bk.smallEar ? 6.8 : 8.6, er = Bk.bigEar ? 4.9 : Bk.smallEar ? 3.8 : 4.4, lean = s * (Bk.smallEar ? 0.5 : 0.36);
-      const dx = Math.sin(lean), dy = Math.cos(lean), bx = s * 6.2, by = hy - 2.6;
-      b.geo(UK, ec, bx + dx * eh / 2, by + dy * eh / 2, -0.2, er, eh, er * 0.55, 0, 0, -lean);
-      b.geo(UK, pink, bx + dx * eh * 0.4, by + dy * eh * 0.4, 1.2, er * 0.64, eh * 0.66, er * 0.3, 0, 0, -lean);
-      if (!bald) for (const [k, h] of [[-0.6, 2.2], [0.6, 2.7]]) b.cone(mixC(pink, soft, 0.6), 0.55, h, s * 5.8 + k * s, hy - 2, 2.3, 0, 0, -lean - s * k * 0.25);
-      if (Bk.tuft) for (const k of [-0.22, 0.22]) b.cone("#3a2a24", 0.45, 3.4, bx + dx * (eh - 0.8), by + dy * (eh - 0.8), -0.2, 0, 0, -lean + k);
+      const ec = pt || body, eh = Bk.bigEar ? 13 : 9.5;
+      if (Bk.fold) { b.cone(ec, 4.8, 6, s * 6.6, hy - 1.5, 2.2, 1.0, 0, -s * 0.5); }
+      else { b.cone(ec, 4.4, eh, s * 6.4, hy - 2, -0.5, 0, 0, -s * 0.28); b.cone("#ff9eb5", 2.6, eh * 0.62, s * 6.2, hy - 1.6, 0.4, 0, 0, -s * 0.28); if (Bk.tuft) b.cone("#2b2233", 1, 3, s * 8.4, hy + eh - 3, -0.5, 0, 0, -s * 0.3); }
     }
-
-    /* 立體嘴套＋下巴 */
-    const mz = pat === "points" ? pt : bald ? "#fbd2c6" : soft;
-    for (const s of [-1, 1]) b.ell(mz, 2.8, 2.3, 2.3, s * 2, -3.9, 6.7);
-    b.ell(mz, 2.6, 1.7, 1.9, 0, -6.2, 5.9);
-    // 粉鼻子
-    b.ell("#ff7f98", 1.35, 0.9, 0.8, 0, -2.5, 9);
-    b.ell("#ffc2cd", 0.45, 0.25, 0.2, -0.45, -2.15, 9.75);
-    // 張開的小嘴＋舌頭
-    b.ell("#8c2f47", 1.5, 1.35, 0.8, 0, -5.8, 7.6);
-    b.ell("#ff8fa3", 1.05, 0.75, 0.6, 0, -6.35, 8.05);
-    // ω 微笑線（兩段往下彎的弧，嘴角上翹）
-    b.box(LINE, 0.3, 1.2, 0.3, 0, -4.4, 8.9);
-    for (const s of [-1, 1]) b.tor(LINE, 1.55, 0.24, s * 1.55, -3.8, 9.05, 0, s * 0.12, Math.PI * 1.08, Math.PI * 0.9);
-    // 鬍鬚點與鬍鬚
-    if (!bald) for (const s of [-1, 1]) {
-      for (const [x, y] of [[2.9, -3.5], [3.6, -4.4]]) b.ball(LINE, 0.24, s * x, y, 8.6);
-      for (const k of [-1, 0, 1]) b.box("#fbf4ec", 8, 0.18, 0.18, s * 8.4, -4.2 + k * 1.3, 7.3 - Math.abs(k) * 0.2, 0, s * 0.3, s * k * 0.16);
-    }
-    // 腮紅
-    for (const s of [-1, 1]) b.ell("#ff8aa8", 1.6, 0.85, 0.45, s * 7.1, -1.9, front(7.1, -1.9) + 0.15, 0, s * 0.65, 0);
-
-    /* 髮型 */
+    if (Bk.pat === "stripe") { const sc = Bk.strong ? shade(body, 0.55) : shade(body, 0.68); for (const x of [-2.6, 0, 2.6]) b.box(sc, 0.9, 0.5, 4.2, x, hy * 0.9, 3.6, -0.55, 0, 0); for (const s of [-1, 1]) for (const dy of [-1.5, 0.6]) b.box(sc, 3, 0.6, 0.6, s * (hx - 0.6), dy, 3.4, 0, -s * 0.5, 0); }
+    if (Bk.pat === "spots") [[-5.5, 4.5, 5.6], [5, 5.2, 5.4], [-8, 0.5, 3.8], [8, 1.2, 3.6], [-2.6, 7, 4.2], [3, 6.6, 4.4]].forEach(([x, y, z]) => b.ell(shade(body, 0.52), 1.5, 1.2, 0.8, x, y, z));
+    if (Bk.pat === "calico") { b.ell("#ff9f43", 4.8, 3.6, 2, -5.2, 4.6, 6, 0, 0.4, 0); b.ell("#4a4658", 4.4, 3.4, 2, 5.6, 4.4, 5.8, 0, -0.4, 0); b.ell("#ff9f43", 2.6, 2, 1.6, 7.4, -2, 5.6); }
+    if (pt) { b.ell(pt, 5.2, 4, 2, 0, -2.8, 7.2); b.ell(pt, 8, 2.4, 1.8, 0, hy - 1.2, 6.4); }
+    if (!pt && !bald) b.ell("#ffffff", 4.6, 3.2, 1.2, 0, -3.8, 7.4);
+    if (bald) for (const x of [-3, 0, 3]) b.box("#e9948a", 0.5, 0.4, 3, x, hy - 0.4, 4, -0.5, 0, 0);
+    b.tri("#ff6f8d", [-1.6, -2.4, hz + 0.4], [1.6, -2.4, hz + 0.4], [0, -4.4, hz + 0.9]);
+    b.box("#6b4040", 0.5, 2, 0.5, 0, -5.2, hz); b.box("#6b4040", 3, 0.5, 0.5, -1.4, -6.8, hz - 0.1, 0, 0, 0.4); b.box("#6b4040", 3, 0.5, 0.5, 1.4, -6.8, hz - 0.1, 0, 0, -0.4);
+    if (!bald) for (const s of [-1, 1]) for (const k of [-1, 0, 1]) b.box("#8a6a6a", 7, 0.3, 0.3, s * 11, -4.2 + k * 1.2, hz - 1.6, 0, -s * 0.25, s * k * 0.12);
+    for (const s of [-1, 1]) b.ell("#ff8fb0", 1.9, 1.1, 0.6, s * 6.8, -3.6, 6.4, 0, -s * 0.5, 0);
     if (hc) {
-      if (st === "short") { b.ell(hc, hx * 0.56, 2.3, 4.8, 0, hy * 0.9, 1); b.ell(hc, 2.6, 2, 2.4, -3.4, hy * 0.86, 3.6); }
-      else if (st === "bob" || st === "long") { b.ell(hc, hx * 1.08, hy * 0.95, 4.8, 0, 0.5, -3.2); b.ell(hc, hx * 0.7, 2.6, 5.6, 0, hy * 0.9, 1); if (st === "long") b.ell(hc, hx * 0.98, 9, 3.6, 0, -9, -4.8); }
-      else if (st === "spiky") [-4, -1.5, 1.5, 4].forEach(x => b.cone(hc, 2, 7, x, hy * 0.86, 1.4, 0.15, 0, -x * 0.1));
-      else if (st === "curly") [[-4, 0], [4, 0], [0, 1.2], [-2, 2.4], [2.4, 2.2]].forEach(([x, y]) => b.ball(hc, 3.2, x, hy * 0.86 + y, 1.4));
-      else if (st === "bun") { b.ell(hc, hx * 0.54, 2.3, 4.8, 0, hy * 0.9, 1); b.ball(hc, 3.6, 0, hy + 3.4, -0.5); }
-      else if (st === "mohawk") for (let i = 0; i < 4; i++) b.cone(hc, 1.4, 6 - i * 0.6, 0, hy * 0.84 + (i === 3 ? -1 : 0), 4 - i * 2.2, 0.25 * (i - 1.5), 0, 0);
+      if (st === "short") { b.ell(hc, hx * 0.62, 2.4, 5.2, 0, hy * 0.86, 1); b.ell(hc, 2.6, 2, 2.4, -3.8, hy * 0.8, 3.4); }
+      else if (st === "bob" || st === "long") { b.ell(hc, hx * 1.04, hy * 0.95, 4.6, 0, 0.5, -2.4); b.ell(hc, hx * 0.9, 2.8, 6.2, 0, hy * 0.85, 1.2); if (st === "long") b.ell(hc, hx * 0.95, 9, 3.6, 0, -9, -4.4); }
+      else if (st === "spiky") [[-4, 0.4], [-1.5, 0], [1.5, 0], [4, 0.4]].forEach(([x, rz], i) => b.cone(hc, 2, 7, x, hy * 0.82, 1.4, 0.15, 0, -x * 0.1));
+      else if (st === "curly") [[-4, 0], [4, 0], [0, 1.2], [-2, 2.4], [2.4, 2.2]].forEach(([x, y]) => b.ball(hc, 3.3, x, hy * 0.82 + y, 1.4));
+      else if (st === "bun") { b.ell(hc, hx * 0.6, 2.4, 5, 0, hy * 0.86, 1); b.ball(hc, 3.6, 0, hy + 3.4, -0.5); }
+      else if (st === "mohawk") for (let i = 0; i < 4; i++) b.cone(hc, 1.4, 6 - i * 0.6, 0, hy * 0.78 + (i === 3 ? -1 : 0), 4 - i * 2.2, 0.25 * (i - 1.5), 0, 0);
     }
-    /* 配飾 */
-    if (acc === "glasses") { for (const s of [-1, 1]) b.tor("#3a3a55", 3.5, 0.36, s * 4.6, 1, front(4.6, 1) + 2, 0, s * 0.2, 0); b.box("#3a3a55", 2.4, 0.36, 0.36, 0, 1.3, hz + 1.4); }
+    if (acc === "glasses") { for (const s of [-1, 1]) b.tor("#3a3a55", 3.5, 0.4, s * 4.3, 1.2, hz + 0.1); b.box("#3a3a55", 2, 0.4, 0.4, 0, 1.6, hz + 0.1); }
     if (acc === "phones") { b.tor("#3a3a55", hx + 0.8, 0.9, 0, 0.5, 0.5, 0, 0, 0, Math.PI); for (const s of [-1, 1]) b.ell("#ff5a7a", 2, 3, 3, s * (hx + 0.6), 0, 0.5); }
-    if (acc === "cap") { b.dome("#ff4d6d", hx * 0.92, 0, hy * 0.52, 0.2, 0.8); b.box("#d63354", hx * 0.86, 0.9, 6, 0, hy * 0.54, 7, 0.12, 0, 0); b.ball("#ffd24a", 1.2, 0, hy * 0.52 + hx * 0.92 * 0.8, 0.2); }
-    if (acc === "bow") { b.cone("#ff6fb1", 3, 5, 3.6, hy * 0.86, 3, 0, 0, -1.2); b.cone("#ff6fb1", 3, 5, 7, hy * 0.86 + 2.4, 3, 0, 0, 1.9); b.ball("#ff3d94", 1.5, 5.3, hy * 0.86 + 1.4, 3.4); }
+    if (acc === "cap") { b.dome("#ff4d6d", hx * 1.04, 0, hy * 0.35, 0.2, 0.95); b.box("#d63354", hx * 0.9, 0.9, 6, 0, hy * 0.4, 6.4, 0.1, 0, 0); b.ball("#ffd24a", 1.2, 0, hy * 0.35 + hx * 0.95 * 0.95, 0.2); }
+    if (acc === "bow") { b.cone("#ff6fb1", 3, 5, 5.4, hy * 0.8, 1, 0, 0, -1.2); b.cone("#ff6fb1", 3, 5, 8.8, hy * 0.8 + 2.4, 1, 0, 0, 1.2); b.ball("#ff3d94", 1.5, 7, hy * 0.8 + 1.2, 1); }
     if (acc === "halo") b.tor("#7fe6ff", 6.4, 0.7, 0, hy + 7, 0, Math.PI / 2);
-    if (acc === "crown") { b.cyl("#ffd24a", 5.4, 2, 0, hy * 0.86, 0.4); for (let i = 0; i < 5; i++) { const a = i * Math.PI * 2 / 5; b.cone("#ffd24a", 1.4, 4.4, Math.cos(a) * 4.6, hy * 0.86 + 2, Math.sin(a) * 4.6 + 0.4); } b.ball("#ff4d6d", 1, 0, hy * 0.86 + 1.4, 5.8); }
+    if (acc === "crown") { b.cyl("#ffd24a", 6, 2, 0, hy * 0.78, 0.4); for (let i = 0; i < 5; i++) { const a = i * Math.PI * 2 / 5; b.cone("#ffd24a", 1.5, 4.4, Math.cos(a) * 5.2, hy * 0.78 + 2, Math.sin(a) * 5.2 + 0.4); } b.ball("#ff4d6d", 1, 0, hy * 0.78 + 1.4, 6.2); }
   }));
-
-  /* 水汪汪大眼睛（眨眼時變成 ^ ^ 笑眼） */
-  const ex = 4.6, ey = 0.7, ez = front(ex, ey) - 0.35, eyeLine = pat === "points" ? "#2b1c1c" : "#2b2233";
-  const eyes = [-1, 1].map(s => {
-    const g = part(head, s * ex, ey, ez, b => {
-      b.ell("#2b2233", 2.65, 2.95, 1.2, 0, 0, 0);
-      b.ell(Bk.eye, 2.3, 2.6, 1.15, 0, -0.1, 0.35);
-      b.ell("#1b1424", 1.6, 2.1, 0.9, 0, 0, 0.85);
-      b.ball("#fff", 0.82, -0.75, 0.95, 1.55); b.ball("#fff", 0.4, 0.8, -1, 1.65);
-      b.box("#2b2233", 2, 0.45, 0.5, s * 2.4, 1.6, 0.4, 0, 0, s * 0.55);   // 眼尾
-    });
-    g.rotation.y = s * 0.24; return g;
-  });
-  const lids = [-1, 1].map(s => { const g = part(head, s * ex, ey - 0.6, ez + 1.1, b => b.tor(eyeLine, 2.3, 0.45, 0, 0, 0, 0, 0, Math.PI * 0.1, Math.PI * 0.8)); g.rotation.y = s * 0.24; g.visible = false; return g; });
-
+  const eyes = [-1, 1].map(s => part(head, s * 4.3, 1.4, hz - 0.8, b => { b.ell("#2b2233", 2.2, 2.8, 1.2, 0, 0, 0); b.ell(Bk.eye, 1.9, 2.5, 1.1, 0, -0.2, 0.3); b.ell("#1b1424", 1, 2, 0.9, 0, -0.2, 0.6); b.ball("#fff", 0.75, -0.7, 0.9, 1.1); b.ball("#fff", 0.4, 0.8, -1, 1.1); }));
   return {
     root, key: [L.skin.id, L.fur?.id, L.hair?.id, L.outfit.id, L.acc?.id, L.wings?.id].join("|"),
     update(t, walk, sit) {
@@ -608,8 +407,8 @@ export function buildCat(L) {
       legL.rotation.x = leg; legR.rotation.x = sit ? leg : -leg; armL.rotation.x = walk ? -s * 0.8 : sit ? Math.sin(t / 90) * 0.12 : 0; armR.rotation.x = walk ? s * 0.8 : sit ? -Math.sin(t / 90) * 0.12 : 0;
       tail.rotation.y = Math.sin(t / 240) * (walk ? 0.5 : 0.3); tail.rotation.x = sit ? -0.5 : 0;
       if (wingL) { const f = 0.35 + Math.sin(t / 150) * 0.3; wingL.rotation.y = -f; wingR.rotation.y = f; }
-      rig.position.y = sit ? 4.6 : walk ? Math.abs(s) * 1.1 : Math.sin(t / 500) * 0.3; head.rotation.z = walk ? s * 0.05 : Math.sin(t / 900) * 0.04;
-      const blink = t % 3300 < 160; eyes.forEach(e => { e.visible = !blink; }); lids.forEach(e => { e.visible = blink; });
+      rig.position.y = sit ? 4.6 : walk ? Math.abs(s) * 1.1 : Math.sin(t / 500) * 0.3; head.rotation.z = walk ? s * 0.05 : 0;
+      const bl = t % 3300 < 130 ? 0.12 : 1; eyes.forEach(e => { e.scale.y = bl; });
     }
   };
 }
@@ -812,8 +611,8 @@ function paintGround(M, T) {
   const cv = document.createElement("canvas"); cv.width = WW * 2; cv.height = WH * 2;
   const gc = cv.getContext("2d"); gc.scale(2, 2);
   const F = (col, x, y, w, h) => { gc.fillStyle = vivid(col); gc.fillRect(x, y, w, h); };
-  for (let ty = 0; ty < WH; ty += 32) for (let tx = 0; tx < WW; tx += 32) F(((tx + ty) / 32) % 2 ? "#66b354" : "#6dbb5a", tx, ty, 32, 32);
-  for (let ty = 350 + GY; ty < WH; ty += 32) for (let tx = 0; tx < WW; tx += 32) F(((tx + ty) / 32) % 2 ? "#5ca24b" : "#62aa51", tx, ty, 32, 32);
+  gc.fillStyle = gc.createPattern(grassCanvas(), "repeat"); gc.fillRect(0, 0, WW, WH);
+  gc.fillStyle = "rgba(20,50,10,.12)"; gc.fillRect(0, 350 + GY, WW, WH);
   const { hx, hy, hw, hh, pad } = M;
   F("#cbbd9a", 308, hy + hh, 24, 380 + GY - (hy + hh)); for (let y = hy + hh; y < 380 + GY; y += 8) F("#b5a784", 308, y, 24, 1);
   F("#9aa0aa", pad.x0, pad.y0, pad.x1 - pad.x0, pad.y1 - pad.y0); F("#8a909a", pad.x0, pad.y0, pad.x1 - pad.x0, 2);
@@ -1015,7 +814,25 @@ export function createWorld(o) {
   }
   function driveStep(dt, t) {
     const D = drv, id = D.ob.id, heli = id === "car_heli", sp = DRV[id] || DRV.def, maxV = sp.v;
-    driveCar(D, dt, sp, heli, (x, y) => M.carBlocked(x, y, heli));
+    let want = 0;
+    if (D.target) {
+      const dx = D.target.x - D.x, dz = D.target.y - D.y, dist = Math.hypot(dx, dz);
+      if (dist < 6) D.target = null;
+      else {
+        let da = Math.atan2(dx, dz) - D.h; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+        const rate = sp.t * (0.35 + 0.65 * Math.min(1, D.v / maxV)); D.h += Math.sign(da) * Math.min(Math.abs(da), rate * dt);
+        want = Math.abs(da) < 0.9 ? maxV : maxV * 0.25; if (dist < 40) want = Math.min(want, Math.max(25, dist * 1.6));
+      }
+    }
+    if (heli) { const up = D.target || D.v > 8; D.lift += ((up ? 22 : 0) - D.lift) * Math.min(1, dt * 3); if (D.lift < 10) want = 0; }
+    D.v += clamp(want - D.v, -240 * dt, 160 * dt);
+    if (D.v > 0.5) {
+      const nx = D.x + Math.sin(D.h) * D.v * dt, nz = D.y + Math.cos(D.h) * D.v * dt;
+      if (!M.carBlocked(nx, nz, heli)) { D.x = nx; D.y = nz; }
+      else if (!M.carBlocked(nx, D.y, heli)) { D.x = nx; D.v *= 0.7; }
+      else if (!M.carBlocked(D.x, nz, heli)) { D.y = nz; D.v *= 0.7; }
+      else { D.v = 0; D.target = null; }
+    }
     pos.x = D.x; pos.y = D.y;
     const bump = D.v > 5 ? Math.sin(t / 55) * 0.3 * (D.v / maxV) : 0;
     D.ob.node.position.set(D.x, D.lift + bump, D.y); D.ob.node.rotation.y = D.h - Math.PI / 2;
